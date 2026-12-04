@@ -1,0 +1,19 @@
+{
+  "_lisezmoi": "Vrais morceaux (non versionnés : audio/<nom>.wav) et ce que l'on sait d'eux ; sans le fichier, le test est ignoré. bpm : tempo attendu (à confirmer à l'oreille). defauts : défauts connus, testés en test.todo jusqu'à leur correction (tempoDebut, fauxNouveau, formeInstable).",
+  "solid-as-a-rock": {
+    "title": "Ella Fitzgerald - Solid As A Rock",
+    "bpm": 150,
+    "defauts": [
+      "fauxNouveau",
+      "formeInstable"
+    ]
+  },
+  "bennys-bugle": {
+    "title": "Hot Swing Sextet - Benny's Bugle",
+    "bpm": 200,
+    "defauts": [
+      "tempoDebut",
+      "fauxNouveau"
+    ]
+  }
+}

@@ -102,6 +102,10 @@ bun test
   0,25 s, comme dans l'appli. On vérifie qu'il n'est presque jamais **doré à tort**, qu'il ne
   saute pas, et qu'il est juste assez vite. Plus les bugs déjà corrigés (48 kHz, ABAC), une
   salle bruyante, une playlist sans blanc et une pause.
+- **Vrais morceaux** (`tests/real-songs.test.js`) : ceux de `audio/` (non versionnés),
+  décrits dans `tests/real-songs.json` (tempo attendu, défauts connus). Les défauts connus
+  sont des `test.todo` : `bun test --todo` montre où ils en sont. Sans le fichier, le test
+  est ignoré.
 - **Moteur, FFT, filtre** (`engine`, `fft`, `noise`) et **enregistrements**
   (`recordings.test.js`) : la chaîne enregistrer → fichier → rejeu, puis vos vrais
   enregistrements s'ils ont une référence.
@@ -237,5 +241,6 @@ src/demo/       orchestre synthétique (démo et tests)
 tests/          tests rapides (bun test)
 tools/          banc complet, rejeu, simulateur, scénarios, serveur local, icônes
 recordings/     vos écoutes enregistrées (non versionnées)
+audio/          vrais morceaux pour les tests, .m4a et .wav (non versionnés)
 icons/          icônes de l'appli
 ```
