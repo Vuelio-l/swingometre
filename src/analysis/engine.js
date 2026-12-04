@@ -1,0 +1,506 @@
+// Chef d'orchestre de l'analyse : reçoit l'audio, produit les temps, le « 1 »,
+// les phrases et la forme, et répond à « où en est-on à l'instant t ? ».
+// Aucun accès au DOM ni à Web Audio : testable tel quel hors navigateur.
+
+import { FeatureExtractor } from './features.js';
+import { TempoEstimator } from './tempo.js';
+import { BeatTracker } from './beats.js';
+import { MeterTracker } from './meter.js';
+import { analyzeStructure } from './structure.js';
+import { centerNormalize, chordFit, dot } from './music.js';
+
+const mod = (a, n) => ((a % n) + n) % n;
+const SMOOTH = [0.06, 0.24, 0.4, 0.24, 0.06];
+const MAX_BARS = 160;
+
+export class Engine {
+  constructor({ sampleRate }) {
+    this.sampleRate = sampleRate;
+    this.fx = new FeatureExtractor(sampleRate);
+    this.fr = this.fx.frameRate;
+    this.cap = Math.ceil(this.fr * 24);
+    this.env = new Float32Array(this.cap);
+    this.envS = new Float32Array(this.cap);
+    this.high = new Float32Array(this.cap);
+    this.rms = new Float32Array(this.cap);
+    this.tempo = new TempoEstimator(this.fr);
+    this.tracker = new BeatTracker(this.fr);
+    this.meter = new MeterTracker();
+    this.cur = -1;
+    this.tempoScale = 1;
+    this.events = [];
+    this.loudest = 0;
+    this.quietFrames = 0;
+    this.envAt = (f) => this._envAt(f);
+    this._resetSong();
+  }
+
+  _resetSong({ keepTempo = false } = {}) {
+    if (!keepTempo) this.tempo.reset();
+    this.tracker.reset();
+    this.meter.reset();
+    this.beats = [];
+    this.chromaFrames = this.chromaFrames ?? [];
+    this.period = null;
+    this.lockedPeriod = null;
+    this.tempoDrift = 0;
+    this.meterState = { phase: null, confidence: 0 };
+    this.structure = null;
+    this.barsInfo = [];
+    this.overrides = { one: null, chorusBar: null };
+    this.flags = { tempo: false, one: false, form: null, chorus: null };
+  }
+
+  /** Échantillons mono (Float32Array) à la fréquence d'échantillonnage du moteur. */
+  push(samples) {
+    this.fx.push(samples, (f) => this._onFrame(f));
+  }
+
+  get time() {
+    return this.fx.samplesIn / this.sampleRate;
+  }
+
+  frameToTime(f) {
+    return ((f + 1) * this.fx.hop - this.fx.fluxN / 2) / this.sampleRate;
+  }
+
+  timeToFrame(t) {
+    return (t * this.sampleRate + this.fx.fluxN / 2) / this.fx.hop - 1;
+  }
+
+  _envAt(f) {
+    const newest = this.cur - 2;
+    const oldest = this.cur - this.cap + 3;
+    if (f < oldest || f > newest) return 0;
+    const i = Math.floor(f);
+    const w = f - i;
+    const a = this.envS[mod(i, this.cap)];
+    const b = i + 1 <= newest ? this.envS[mod(i + 1, this.cap)] : a;
+    return a + (b - a) * w;
+  }
+
+  _window(arr, frames) {
+    const n = Math.min(frames, this.cur + 1, this.cap);
+    const out = new Float32Array(n);
+    for (let k = 0; k < n; k++) out[k] = arr[mod(this.cur - n + 1 + k, this.cap)];
+    return out;
+  }
+
+  _log(text, type = 'info') {
+    this.events.push({ time: this.time, text, type });
+    if (this.events.length > 40) this.events.shift();
+  }
+
+  _onFrame(f) {
+    const i = f.index;
+    const slot = mod(i, this.cap);
+    this.env[slot] = f.flux;
+    this.high[slot] = f.high;
+    this.rms[slot] = f.rms;
+    this.cur = i;
+    if (i >= 4) {
+      const c = i - 2;
+      let s = 0;
+      for (let j = -2; j <= 2; j++) s += SMOOTH[j + 2] * this.env[mod(c + j, this.cap)];
+      this.envS[mod(c, this.cap)] = s;
+    }
+    if (f.chroma) {
+      this.chromaFrames.push({ time: f.chromaTime, chroma: f.chroma });
+      while (this.chromaFrames.length && this.chromaFrames[0].time < f.time - 8) this.chromaFrames.shift();
+    }
+
+    // Silence prolongé puis reprise : nouveau morceau.
+    this.loudest = Math.max(this.loudest * 0.99995, f.rms);
+    const quiet = f.rms < Math.max(0.002, 0.04 * this.loudest);
+    if (quiet) this.quietFrames++;
+    else {
+      if (this.quietFrames > 1.5 * this.fr && this.beats.length > 0) {
+        this._resetSong();
+        this._log('Nouveau morceau', 'song');
+      }
+      this.quietFrames = 0;
+    }
+    if (this.quietFrames > 0.5 * this.fr) return;
+
+    const hopTempo = Math.round(this.fr / 2);
+    if (i % hopTempo === 0 && i > 4 * this.fr) {
+      const est = this.tempo.update(this._window(this.env, Math.round(8 * this.fr)));
+      if (est) this._onTempo(est);
+    }
+    if (this.period) {
+      const oldest = Math.max(0, this.cur - this.cap + 3);
+      for (const b of this.tracker.step(this.envAt, this.cur - 2, oldest, this.period)) this._onBeat(b);
+    }
+  }
+
+  _onTempo(est) {
+    const period = est.period * this.tempoScale;
+    if (this.lockedPeriod && Math.abs(period / this.lockedPeriod - 1) > 0.06) {
+      this.tempoDrift++;
+      if (this.tempoDrift >= 6) {
+        this._resetSong({ keepTempo: true });
+        this._log('Changement de tempo : nouvelle analyse', 'song');
+      } else return;
+    } else this.tempoDrift = 0;
+    this.period = this._finePeriod(period) ?? period;
+    if (!this.lockedPeriod) this.lockedPeriod = period;
+    this.lockedPeriod = 0.9 * this.lockedPeriod + 0.1 * period;
+    if (!this.flags.tempo && est.confidence > 0.3) {
+      this.flags.tempo = true;
+      this._log(`Tempo : ${Math.round(this.bpm)} BPM`, 'tempo');
+    }
+  }
+
+  /** Période affinée par régression sur les derniers temps suivis, si elle confirme l'estimation. */
+  _finePeriod(coarse) {
+    const B = this.beats;
+    const n = Math.min(32, B.length);
+    if (n < 16) return null;
+    let sx = 0;
+    let sy = 0;
+    let sxx = 0;
+    let sxy = 0;
+    for (let k = B.length - n; k < B.length; k++) {
+      const x = B[k].index;
+      const y = B[k].frame;
+      sx += x;
+      sy += y;
+      sxx += x * x;
+      sxy += x * y;
+    }
+    const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    return Math.abs(slope / coarse - 1) < 0.03 ? slope : null;
+  }
+
+  get bpm() {
+    return this.period ? (60 * this.fr) / this.period : null;
+  }
+
+  get periodSec() {
+    return this.period ? this.period / this.fr : null;
+  }
+
+  _onBeat({ index, frame }) {
+    const beat = { index, frame, time: this.frameToTime(frame), chroma: null, raw: null, hi: 0, rms: 0 };
+    this.beats.push(beat);
+    const n = this.beats.length;
+    if (n < 2) return;
+    const prev = this.beats[n - 2];
+    this._finalizeBeat(prev, beat);
+
+    // Changement harmonique du temps i = prev.index − 1 (fenêtres de 2 temps).
+    const i = prev.index - 1;
+    if (i >= 2) {
+      const B = this.beats;
+      const after = new Float32Array(12);
+      const before = new Float32Array(12);
+      for (let k = 0; k < 12; k++) {
+        after[k] = B[i].chroma[k] + B[i + 1].chroma[k];
+        before[k] = B[i - 2].chroma[k] + B[i - 1].chroma[k];
+      }
+      const hc = 1 - dot(centerNormalize(after), centerNormalize(before));
+      // Netteté de l'accord sur la fenêtre de 4 temps qui finit au temps prev.
+      const bar = new Float32Array(12);
+      for (let k = i - 2; k <= i + 1; k++) for (let q = 0; q < 12; q++) bar[q] += B[k].raw[q];
+      this.meter.addBarFit(i - 2, chordFit(bar));
+      this.meter.add(i, { hc, hi: B[i].hi });
+      this.meterState = this.meter.estimate();
+      if (!this.flags.one && this.meterState.confidence > 0.6) {
+        this.flags.one = true;
+        this._log('Le « 1 » est trouvé', 'one');
+      }
+    }
+    const d = this.downbeatPhase;
+    if (d !== null && mod(prev.index - d, 4) === 3) this._updateStructure();
+  }
+
+  _finalizeBeat(b, next) {
+    const raw = new Float32Array(12);
+    let c = 0;
+    for (const cf of this.chromaFrames) {
+      if (cf.time >= b.time && cf.time < next.time) {
+        for (let k = 0; k < 12; k++) raw[k] += cf.chroma[k];
+        c++;
+      }
+    }
+    if (c === 0 && this.chromaFrames.length) {
+      let best = this.chromaFrames[0];
+      for (const cf of this.chromaFrames) {
+        if (Math.abs(cf.time - b.time) < Math.abs(best.time - b.time)) best = cf;
+      }
+      raw.set(best.chroma);
+      c = 1;
+    }
+    if (c > 0) for (let k = 0; k < 12; k++) raw[k] /= c;
+    b.raw = raw;
+    b.chroma = centerNormalize(raw);
+    const w = Math.max(2, Math.round(0.06 * this.fr));
+    const valid = (f) => f > this.cur - this.cap && f <= this.cur;
+    let hi = 0;
+    let acc = 0;
+    for (let f = Math.round(b.frame) - w; f <= Math.round(b.frame) + w; f++) {
+      if (!valid(f)) continue;
+      hi = Math.max(hi, this.high[mod(f, this.cap)]);
+      acc = Math.max(acc, this.env[mod(f, this.cap)]);
+    }
+    b.hi = hi;
+    b.acc = acc;
+    let e = 0;
+    let dens = 0;
+    let ne = 0;
+    for (let f = Math.round(b.frame); f < Math.round(next.frame); f++) {
+      if (!valid(f)) continue;
+      e += this.rms[mod(f, this.cap)];
+      dens += this.env[mod(f, this.cap)];
+      ne++;
+    }
+    b.rms = ne ? e / ne : 0;
+    b.dens = ne ? dens / ne : 0;
+  }
+
+  /** Index (mod 4) des temps qui portent le 1 de la mesure. */
+  get downbeatPhase() {
+    if (this.overrides.one !== null) return mod(this.overrides.one, 4);
+    if (this.overrides.chorusBar !== null) return mod(this.overrides.chorusBeat, 4);
+    return this.meterState.phase;
+  }
+
+  _bars(d) {
+    const bars = [];
+    const B = this.beats;
+    const first = mod(d, 4);
+    for (let s = first; s + 3 < B.length; s += 4) {
+      if (!B[s + 3].chroma) break;
+      const raw = new Float32Array(12);
+      let energy = 0;
+      for (let k = 0; k < 4; k++) {
+        for (let q = 0; q < 12; q++) raw[q] += B[s + k].raw[q];
+        energy += B[s + k].rms / 4;
+      }
+      bars.push({
+        number: (s - first) / 4,
+        startBeat: s,
+        time: B[s].time,
+        raw,
+        chroma: centerNormalize(raw),
+        energy,
+        accent: B[s].hi,
+        fill: (B[s + 2].dens + B[s + 3].dens) / 2,
+      });
+    }
+    return bars;
+  }
+
+  _updateStructure() {
+    const d = this.downbeatPhase;
+    if (d === null) return;
+    const all = this._bars(d);
+    if (!all.length) return;
+    const start = Math.max(0, all.length - MAX_BARS);
+    const bars = all.slice(start);
+    const res = analyzeStructure(bars);
+    // Décalages locaux → numéros de mesure absolus.
+    if (res.offset !== null) res.offset = mod(res.offset + start, res.length);
+    if (res.phraseOffset !== null) res.phraseOffset = mod(res.phraseOffset + start, res.sectionLength);
+    if (res.parity !== null) res.parity = mod(res.parity + start, 2);
+    if (res.blockLabels) res.blockLabels.start += start;
+
+    // Une réponse qui ne bouge plus d'une mesure à l'autre gagne en confiance.
+    const key = `${res.status}|${res.form}|${res.offset}|${res.phraseOffset}`;
+    if (this.stable?.key === key) this.stable.count++;
+    else this.stable = { key, count: 0 };
+    const settle = Math.min(0.9, this.stable.count / 24);
+    if (res.phraseOffset !== null) res.confidence.phrase = Math.max(res.confidence.phrase, settle);
+    if (res.status === 'form') res.confidence.form = Math.max(res.confidence.form, settle);
+    this.structure = res;
+
+    if (res.status === 'form' && res.confidence.form > 0.4) {
+      const name = res.form === 'blues' ? 'blues 12 mesures' : `${res.form} (${res.length} mesures)`;
+      if (this.flags.form !== name) {
+        this.flags.form = name;
+        this._log(`Forme : ${name}`, 'form');
+      }
+    }
+    this._annotateBars(all);
+  }
+
+  /** Infos par mesure pour l'historique : section, chorus, énergie, breaks. */
+  _annotateBars(all) {
+    const s = this.structureView;
+    const energies = [];
+    this.barsInfo = all.map((b) => {
+      const info = { number: b.number, time: b.time, energy: b.energy, label: null, section: null, chorus: null, posInChorus: null, isBreak: false };
+      const recent = energies.slice(-16).sort((x, y) => x - y);
+      const median = recent.length ? recent[Math.floor(recent.length / 2)] : null;
+      if (median !== null && recent.length >= 8 && b.energy < 0.35 * median) info.isBreak = true;
+      energies.push(b.energy);
+      Object.assign(info, this._barPlace(b.number, s));
+      return info;
+    });
+    const last = this.barsInfo[this.barsInfo.length - 1];
+    if (last && last.chorus !== null && last.posInChorus === 0 && this.flags.chorus !== last.chorus) {
+      this.flags.chorus = last.chorus;
+      this._log(`Chorus ${last.chorus}`, 'chorus');
+    }
+    if (last && last.isBreak) this._log('Break !', 'break');
+  }
+
+  /** Vue de la structure tenant compte des corrections manuelles. */
+  get structureView() {
+    const s = this.structure;
+    const o = this.overrides;
+    if (o.chorusBar === null) return s;
+    const base = s ?? {};
+    const L = base.status === 'form' ? base.length : 32;
+    const secLen = base.status === 'form' ? base.sectionLength : 8;
+    const labels = base.status === 'form' ? base.labels : ['A', 'A', 'B', 'A'];
+    const form = base.status === 'form' ? base.form : 'AABA';
+    return {
+      ...base,
+      status: 'form',
+      form,
+      length: L,
+      sectionLength: secLen,
+      labels,
+      offset: mod(o.chorusBar, L),
+      phraseOffset: mod(o.chorusBar, secLen),
+      parity: mod(o.chorusBar, 2),
+      confidence: { parity: 1, phrase: 1, form: Math.max(0.5, base.confidence?.form ?? 0) },
+      manual: true,
+    };
+  }
+
+  _barPlace(bar, s) {
+    const out = { label: null, section: null, chorus: null, posInChorus: null, barInSection: null, sectionCount: null };
+    if (!s) return out;
+    if (s.status === 'form' && s.offset !== null) {
+      const L = s.length;
+      const pos = mod(bar - s.offset, L);
+      const sec = Math.floor(pos / s.sectionLength);
+      out.posInChorus = pos;
+      out.section = sec;
+      out.barInSection = (pos % s.sectionLength) + 1;
+      out.label = s.labels[sec];
+      out.sectionCount = s.labels.slice(0, sec + 1).filter((l) => l === out.label).length;
+      // Chorus 1 = celui (même entamé) pendant lequel l'écoute a commencé.
+      out.chorus = Math.floor((bar - s.offset) / L) - Math.floor(-s.offset / L) + 1;
+    } else if (s.phraseOffset !== null) {
+      const pos = mod(bar - s.phraseOffset, 8);
+      out.barInSection = pos + 1;
+      if (s.blockLabels) {
+        const k = Math.floor((bar - s.blockLabels.start) / 8);
+        out.label = s.blockLabels.labels[k] ?? null;
+      }
+    }
+    return out;
+  }
+
+  /** Index de temps (fractionnaire) à l'instant t, extrapolé depuis le dernier temps validé. */
+  beatAt(t) {
+    const last = this.beats[this.beats.length - 1];
+    if (!last || !this.periodSec) return null;
+    return last.index + (t - last.time) / this.periodSec;
+  }
+
+  /** Index (mod 8) des temps qui portent le 1 du « 8 » des danseurs. */
+  get eightPhase() {
+    const d = this.downbeatPhase;
+    if (d === null) return null;
+    if (this.overrides.one !== null) return mod(this.overrides.one, 8);
+    const s = this.structureView;
+    const parity = s?.phraseOffset ?? s?.parity;
+    if (parity === null || parity === undefined) return d;
+    return mod(d + 4 * parity, 8);
+  }
+
+  /** Où en est-on à l'instant t (secondes depuis le début de l'écoute) ? */
+  positionAt(t) {
+    const bf = this.beatAt(t);
+    if (bf === null) return null;
+    const k = Math.floor(bf);
+    const frac = bf - k;
+    const d = this.downbeatPhase;
+    const e = this.eightPhase;
+    const s = this.structureView;
+    const conf = {
+      tempo: this.tempo.confidence,
+      one: this.overrides.one !== null || this.overrides.chorusBar !== null ? 1 : this.meterState.confidence,
+      eight: this.overrides.one !== null ? 1 : Math.min(this.meterState.confidence, s?.confidence?.phrase || s?.confidence?.parity || 0),
+      phrase: s?.confidence?.phrase ?? 0,
+      form: s?.status === 'form' ? s.confidence.form : 0,
+    };
+    const pos = { beat: k, frac, bpm: this.bpm, count: null, beatInBar: null, bar: null, conf };
+    if (e !== null) pos.count = mod(k - e, 8) + 1;
+    if (d !== null) {
+      pos.beatInBar = mod(k - d, 4) + 1;
+      pos.bar = Math.floor((k - d) / 4);
+      Object.assign(pos, this._barPlace(pos.bar, s));
+      if (s?.status === 'form') {
+        pos.form = s.form;
+        pos.length = s.length;
+        pos.sectionLength = s.sectionLength;
+        pos.labels = s.labels;
+      }
+    }
+    return pos;
+  }
+
+  // ——— Corrections manuelles ———
+
+  /** L'utilisateur tape sur un « 1 » (du 8 des danseurs). */
+  tapOne(t) {
+    const bf = this.beatAt(t);
+    if (bf === null) return false;
+    this.overrides.one = Math.round(bf);
+    this.overrides.chorusBar = null;
+    this._log('« 1 » réglé à la main', 'manual');
+    this._updateStructure();
+    return true;
+  }
+
+  /** L'utilisateur tape sur le début d'un chorus. */
+  tapChorus(t) {
+    const bf = this.beatAt(t);
+    if (bf === null) return false;
+    const k = Math.round(bf);
+    this.overrides.one = k;
+    this.overrides.chorusBeat = k;
+    this.overrides.chorusBar = Math.floor((k - mod(k, 4)) / 4);
+    this._log('Début de chorus réglé à la main', 'manual');
+    this._updateStructure();
+    return true;
+  }
+
+  /**
+   * Corrige une erreur d'octave du tempo. `factor` multiplie la période :
+   * 0,5 = tempo deux fois plus rapide, 2 = tempo deux fois plus lent.
+   */
+  scaleTempo(factor) {
+    this.tempoScale *= factor;
+    this._resetSong({ keepTempo: true });
+    this._log(factor < 1 ? 'Tempo × 2' : 'Tempo ÷ 2', 'manual');
+  }
+
+  clearOverrides() {
+    const rescaled = this.tempoScale !== 1;
+    this.tempoScale = 1;
+    if (rescaled) this._resetSong({ keepTempo: true });
+    this.overrides = { one: null, chorusBar: null };
+    this._log('Retour au mode automatique', 'manual');
+    this._updateStructure();
+  }
+
+  getState() {
+    return {
+      time: this.time,
+      bpm: this.bpm,
+      tempoConfidence: this.tempo.confidence,
+      meter: this.meterState,
+      structure: this.structureView,
+      bars: this.barsInfo,
+      events: this.events,
+      beats: this.beats.length,
+      listening: this.quietFrames < 0.5 * this.fr,
+    };
+  }
+}

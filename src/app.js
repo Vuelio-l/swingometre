@@ -1,0 +1,237 @@
+// Interface : branche la source audio sur le moteur et rafraîchit le cadran à chaque image.
+
+import { Engine } from './analysis/engine.js';
+import { AudioInput, canCaptureSystemAudio } from './audio/input.js';
+import { Dial } from './ui/dial.js';
+import { renderHistory, renderJournal } from './ui/history.js';
+
+const $ = (id) => document.getElementById(id);
+const dial = new Dial($('dial'));
+
+let engine = null;
+let running = false;
+let wakeLock = null;
+let offsetMs = Number(localStorage.getItem('swingometre.offsetMs') || 0);
+const seen = { bars: -1, struct: '', events: -1, bar: null };
+
+const input = new AudioInput({
+  onSamples: (samples) => {
+    if (!engine) engine = new Engine({ sampleRate: input.sampleRate });
+    engine.push(samples);
+  },
+  onEnded: () => stop('Fin du morceau'),
+});
+
+// ——— Réglages et sources ———
+if (!canCaptureSystemAudio()) $('systemOption').hidden = true;
+$('offset').value = String(offsetMs);
+$('offsetOut').textContent = `${offsetMs} ms`;
+$('offset').addEventListener('input', (e) => {
+  offsetMs = Number(e.target.value);
+  $('offsetOut').textContent = `${offsetMs} ms`;
+  localStorage.setItem('swingometre.offsetMs', String(offsetMs));
+});
+
+const source = () => document.querySelector('input[name="source"]:checked').value;
+
+$('go').addEventListener('click', async () => {
+  if (running) return stop();
+  if (source() === 'file') return $('file').click();
+  return start(source());
+});
+$('file').addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  e.target.value = '';
+  if (f) await start('file', f);
+});
+
+// ——— Corrections manuelles ———
+const now = () => input.heardNow(offsetMs);
+const flash = (btn) => {
+  btn.animate([{ boxShadow: '0 0 0 6px rgba(255,201,77,.35)' }, { boxShadow: '0 0 0 0 rgba(255,201,77,0)' }], { duration: 450 });
+};
+$('tapOne').addEventListener('click', (e) => {
+  if (engine?.tapOne(now())) flash(e.currentTarget);
+});
+$('tapChorus').addEventListener('click', (e) => {
+  if (engine?.tapChorus(now())) flash(e.currentTarget);
+});
+// scaleTempo multiplie la période : ×0,5 sur la période = tempo × 2.
+$('tempoDouble').addEventListener('click', () => engine?.scaleTempo(0.5));
+$('tempoHalf').addEventListener('click', () => engine?.scaleTempo(2));
+$('auto').addEventListener('click', () => engine?.clearOverrides());
+
+// ——— Démarrage / arrêt ———
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), 6000);
+}
+
+function explain(err) {
+  if (!window.isSecureContext) return 'Le navigateur bloque le son : ouvrez l’appli en https (ou sur localhost).';
+  if (err?.name === 'NotAllowedError') return 'Accès refusé : autorisez le micro (ou le partage d’écran) pour cette page.';
+  if (err?.name === 'NotFoundError') return 'Aucun micro trouvé sur cet appareil.';
+  if (err?.name === 'EncodingError') return 'Ce fichier audio n’est pas lisible par le navigateur.';
+  return err?.message || 'Impossible de démarrer l’écoute.';
+}
+
+function setStatus(state, text) {
+  const s = $('status');
+  s.dataset.state = state;
+  s.textContent = text;
+}
+
+async function start(kind, file = null) {
+  setStatus('starting', 'Démarrage…');
+  $('go').disabled = true;
+  engine = null;
+  seen.bars = -1;
+  seen.events = -1;
+  try {
+    await input.start(kind, { file, onStatus: (t) => ($('where').textContent = t) });
+    running = true;
+    $('go').textContent = 'Arrêter';
+    $('go').classList.add('stop');
+    document.querySelector('.dock').classList.add('running');
+    setStatus('listening', 'À l’écoute');
+    for (const id of ['tapOne', 'tapChorus', 'tempoDouble', 'tempoHalf', 'auto']) $(id).disabled = false;
+    $('where').textContent = 'J’écoute…';
+    $('whereSub').textContent = 'le tempo arrive en quelques secondes';
+    await keepAwake();
+    requestAnimationFrame(loop);
+  } catch (err) {
+    console.error(err);
+    toast(explain(err));
+    await input.stop();
+    setStatus('idle', 'En pause');
+    $('where').textContent = 'Lancez l’écoute';
+  } finally {
+    $('go').disabled = false;
+  }
+}
+
+async function stop(reason = null) {
+  running = false;
+  await input.stop();
+  $('go').textContent = 'Écouter';
+  $('go').classList.remove('stop');
+  document.querySelector('.dock').classList.remove('running');
+  setStatus('idle', reason ?? 'En pause');
+  for (const id of ['tapOne', 'tapChorus', 'tempoDouble', 'tempoHalf', 'auto']) $(id).disabled = true;
+  $('count').classList.add('idle');
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
+async function keepAwake() {
+  try {
+    wakeLock = await navigator.wakeLock?.request('screen');
+  } catch {
+    wakeLock = null;
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (running && document.visibilityState === 'visible') keepAwake();
+});
+
+// ——— Affichage ———
+const pct = (x) => `${Math.round(Math.max(0, Math.min(1, x)) * 100)}%`;
+
+function setChip(id, text, conf) {
+  const chip = $(id);
+  chip.querySelector('.v').textContent = text;
+  chip.querySelector('.bar i').style.width = pct(conf);
+  chip.classList.toggle('sure', conf >= 0.6);
+}
+
+function sectionName(pos) {
+  if (!pos.label) return null;
+  if (pos.form === 'blues') return `Blues · ligne ${pos.section + 1}`;
+  const many = pos.labels && pos.labels.filter((l) => l === pos.label).length > 1;
+  return many ? `${pos.label}${pos.sectionCount}` : pos.label;
+}
+
+function renderPosition(pos) {
+  const count = $('count');
+  if (!pos) {
+    count.textContent = '·';
+    count.classList.add('idle');
+    dial.update(null);
+    return;
+  }
+  count.classList.remove('idle');
+  count.textContent = pos.count ?? '·';
+  count.classList.toggle('unsure', (pos.conf.eight ?? 0) < 0.5);
+  count.style.setProperty('--pulse', ((1 - pos.frac) ** 2.5).toFixed(3));
+  dial.update(pos);
+
+  let where;
+  let sub;
+  if (pos.form) {
+    where = sectionName(pos) ?? '';
+    sub = `mesure ${pos.barInSection}/${pos.sectionLength}${pos.chorus >= 1 ? ` · chorus ${pos.chorus}` : ''}`;
+  } else if (pos.barInSection) {
+    where = pos.label ? `Phrase ${pos.label}` : 'Phrase';
+    sub = `mesure ${pos.barInSection}/8 · forme en cours d’analyse`;
+  } else if (pos.beatInBar) {
+    where = `Temps ${pos.beatInBar}/4`;
+    sub = 'les phrases se dessinent…';
+  } else {
+    where = 'Je cherche le « 1 »…';
+    sub = '';
+  }
+  if ($('where').textContent !== where) $('where').textContent = where;
+  if ($('whereSub').textContent !== sub) $('whereSub').textContent = sub;
+}
+
+function renderState(state, pos) {
+  setChip('chipTempo', state.bpm ? `${Math.round(state.bpm)} BPM` : '—', state.bpm ? state.tempoConfidence : 0);
+  const s = state.structure;
+  const manual = engine.overrides.one !== null || engine.overrides.chorusBar !== null;
+  const oneConf = pos?.conf?.one ?? 0;
+  setChip('chipOne', manual ? 'à la main' : oneConf >= 0.6 ? 'trouvé' : state.meter.phase !== null ? 'probable' : '—', oneConf);
+  const phraseConf = s?.confidence?.phrase ?? 0;
+  setChip('chipPhrase', s?.phraseOffset != null ? `${s.sectionLength} mesures` : '—', s?.phraseOffset != null ? phraseConf : 0);
+  const formName = s?.status === 'form' ? (s.form === 'blues' ? 'Blues 12' : `${s.form} · ${s.length}`) : '—';
+  setChip('chipForm', formName, s?.status === 'form' ? s.confidence.form : 0);
+
+  const structKey = s ? `${s.status}|${s.form}|${s.offset}|${s.phraseOffset}|${s.labels?.join('')}` : '';
+  const bar = pos?.bar ?? null;
+  if (state.bars.length !== seen.bars || structKey !== seen.struct || bar !== seen.bar) {
+    renderHistory($('history'), state, bar);
+    seen.bars = state.bars.length;
+    seen.struct = structKey;
+    seen.bar = bar;
+  }
+  const evKey = state.events.length ? `${state.events.length}|${state.events[state.events.length - 1].time}` : '0';
+  if (evKey !== seen.events) {
+    renderJournal($('journal'), state.events);
+    seen.events = evKey;
+  }
+  if (running) setStatus(state.listening ? 'listening' : 'quiet', state.listening ? 'À l’écoute' : 'Silence…');
+}
+
+let lastState = 0;
+function loop(ts) {
+  if (!running) return;
+  requestAnimationFrame(loop);
+  if (!engine) return;
+  const t = now();
+  const pos = t === null ? null : engine.positionAt(t);
+  renderPosition(pos);
+  if (ts - lastState > 150) {
+    lastState = ts;
+    renderState(engine.getState(), pos);
+  }
+}
+
+renderHistory($('history'), { bars: [], structure: null }, null);
+renderJournal($('journal'), []);
+if (!window.isSecureContext) toast('Ouvrez l’appli en https (ou sur localhost) pour que le micro fonctionne.');
+
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

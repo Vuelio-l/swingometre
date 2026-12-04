@@ -1,0 +1,13 @@
+{
+  "name": "swingometre",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Analyse en direct d'un morceau de jazz pour les danseurs : temps 1 à 8, phrases, forme AABA, chorus.",
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "serve": "python tools/serve.py 8765",
+    "simulate": "bun tools/simulate.js",
+    "icons": "python tools/make_icons.py"
+  }
+}

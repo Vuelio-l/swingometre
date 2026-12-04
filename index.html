@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Swingomètre</title>
+  <meta name="description" content="Compte les 8 temps, les phrases et la forme AABA d'un morceau de jazz en direct, pour les danseurs.">
+  <meta name="theme-color" content="#0b0c10">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Swingomètre">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="src/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <h1>Swingomètre</h1>
+    </div>
+    <span class="status" id="status" data-state="idle">En pause</span>
+  </header>
+
+  <main class="layout">
+    <section class="stage" aria-label="Compte en direct">
+      <div class="dial-wrap">
+        <svg id="dial" class="dial" role="img" aria-label="Cadran des temps, des phrases et du chorus"></svg>
+        <div class="center">
+          <div class="count" id="count">·</div>
+          <div class="where" id="where">Lancez l’écoute</div>
+          <div class="where-sub" id="whereSub">&nbsp;</div>
+        </div>
+      </div>
+      <div class="taps" role="group" aria-label="Corrections">
+        <button class="tap" id="tapOne" disabled title="Tapez au moment où vous entendez le 1 du 8">C’est le 1</button>
+        <button class="tap" id="tapChorus" disabled title="Tapez au début d’un chorus (premier A)">Début de chorus</button>
+        <button class="tap small" id="tempoDouble" disabled title="Le tempo affiché est deux fois trop lent">×2</button>
+        <button class="tap small" id="tempoHalf" disabled title="Le tempo affiché est deux fois trop rapide">÷2</button>
+        <button class="tap small ghost" id="auto" disabled title="Oublier les corrections">Auto</button>
+      </div>
+    </section>
+
+    <section class="panel readouts" aria-label="Ce que l'analyse a compris">
+      <div class="chip" id="chipTempo"><span class="k">Tempo</span><span class="v" id="bpm">—</span><span class="bar"><i></i></span></div>
+      <div class="chip" id="chipOne"><span class="k">Le « 1 »</span><span class="v" id="oneTxt">—</span><span class="bar"><i></i></span></div>
+      <div class="chip" id="chipPhrase"><span class="k">Phrases</span><span class="v" id="phraseTxt">—</span><span class="bar"><i></i></span></div>
+      <div class="chip" id="chipForm"><span class="k">Forme</span><span class="v" id="formTxt">—</span><span class="bar"><i></i></span></div>
+    </section>
+
+    <section class="panel history-panel" aria-label="Historique">
+      <h2>Historique <small>une ligne par chorus, une case par mesure</small></h2>
+      <div class="history" id="history"></div>
+    </section>
+
+    <section class="panel journal-panel" aria-label="Journal">
+      <h2>Journal</h2>
+      <ul class="journal" id="journal"></ul>
+    </section>
+  </main>
+
+  <footer class="dock">
+    <div class="sources" role="radiogroup" aria-label="Source du son">
+      <label><input type="radio" name="source" value="mic" checked><span>🎤 Micro</span></label>
+      <label id="systemOption"><input type="radio" name="source" value="system"><span>💻 Son de l’ordi</span></label>
+      <label><input type="radio" name="source" value="file"><span>📁 Fichier</span></label>
+      <label><input type="radio" name="source" value="demo"><span>✨ Démo</span></label>
+    </div>
+    <input type="file" id="file" accept="audio/*" hidden>
+    <button class="go" id="go">Écouter</button>
+    <details class="settings">
+      <summary>Réglages</summary>
+      <label>Décalage d’affichage <output id="offsetOut">0 ms</output>
+        <input type="range" id="offset" min="-300" max="300" step="10" value="0">
+      </label>
+      <p class="hint">À augmenter si les temps s’affichent en avance (casque Bluetooth, enceinte connectée).</p>
+    </details>
+  </footer>
+
+  <p class="toast" id="toast" role="alert" hidden></p>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

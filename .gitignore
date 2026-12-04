@@ -1,0 +1,15 @@
+# Dépendances et fichiers générés
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+
+# Morceaux de test personnels (droits d'auteur)
+/audio/
+*.mp3
+*.wav
+*.flac
+*.m4a
+
+# Réglages locaux de Claude Code
+.claude/settings.local.json
