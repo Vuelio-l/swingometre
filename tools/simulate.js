@@ -132,11 +132,16 @@ export function dancerMetrics(live, expectedForm) {
     if (!live[k].countOk) bad++;
     if (bad <= 0.05 * (n - k) && live[k].countOk) lockAt = live[k].t;
   }
+  // Saut : le compte doré change de décalage et le garde au moins une demi-seconde
+  // (un affichage en retard d'un instant au passage d'un temps n'est pas un saut).
   let jumps = 0;
-  let lastShift = null;
-  for (const s of sure) {
-    if (lastShift !== null && s.shift !== lastShift) jumps++;
-    lastShift = s.shift;
+  let held = null;
+  for (let k = 0; k + 1 < sure.length; k++) {
+    const s = sure[k];
+    const steady = sure[k + 1].shift === s.shift && sure[k + 1].t - s.t < 0.3;
+    if (!steady) continue;
+    if (held !== null && s.shift !== held) jumps++;
+    held = s.shift;
   }
   const placed = live.filter((s) => s.placeShown);
   let formAt = null;

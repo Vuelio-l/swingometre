@@ -79,7 +79,10 @@
       <p class="hint">À augmenter si les temps s’affichent en avance (casque Bluetooth, enceinte connectée).</p>
       <label class="toggle"><input type="checkbox" id="denoise" checked> Filtre anti-bruit (micro)</label>
       <p class="hint">Avec le micro, l’analyse ignore le souffle, les conversations, les pas et les claquements de mains. Sans aucun retard : seul ce que l’appli calcule est filtré.</p>
+      <label class="toggle"><input type="checkbox" id="record"> Enregistrer mes écoutes</label>
+      <p class="hint">Garde le son entendu et vos tapes « C’est le 1 » et « Début de chorus » dans un fichier .wav à télécharger à la fin de l’écoute. Il sert à rejouer la soirée pour améliorer l’analyse. Rien n’est envoyé nulle part.</p>
     </details>
+    <p class="saved" id="saved" hidden>Écoute enregistrée <span id="savedLen"></span> · <a id="savedLink" href="#" download>Télécharger le .wav</a></p>
   </footer>
 
   <p class="toast" id="toast" role="alert" hidden></p>

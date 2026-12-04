@@ -39,6 +39,8 @@ L'analyse se trompe parfois, surtout au début. Quelques tapes suffisent :
 - **Auto** : oublier les corrections.
 - **Réglages → décalage** : à augmenter si les temps s'affichent en avance (casque Bluetooth…).
 - **Réglages → filtre anti-bruit (micro)** : activé par défaut, voir plus bas.
+- **Réglages → enregistrer mes écoutes** : garde le son et vos tapes dans un fichier .wav à
+  télécharger à la fin, pour rejouer la soirée et améliorer l'analyse (voir « Tests »).
 
 ## Filtre anti-bruit (micro)
 
@@ -84,37 +86,97 @@ puis ouvrir <http://localhost:8765>. Le micro marche sur `localhost` ; ailleurs 
 
 ## Tests
 
-[Bun](https://bun.sh) fait tourner les tests sur des morceaux de swing synthétiques dont on
-connaît la vérité (tempo, temps, « 1 », sections) :
+Les tests tournent avec [Bun](https://bun.sh) sur des morceaux de swing synthétiques dont on
+connaît la vérité (tempo, temps, « 1 », sections, chorus). Il y a deux niveaux.
+
+### Tests rapides (à lancer après chaque modification, ~20 s)
 
 ```powershell
 bun test
 ```
 
+- **Pièce par pièce** (`tests/units.test.js`) : tempo, suivi des temps, « 1 », forme, filtre,
+  chacun sur des entrées fabriquées à la main. Quand un test de bout en bout casse, ceux-ci
+  disent quelle pièce est en cause.
+- **Ce que voit le danseur** (`tests/scenarios.test.js`) : le chiffre affiché toutes les
+  0,25 s, comme dans l'appli. On vérifie qu'il n'est presque jamais **doré à tort**, qu'il ne
+  saute pas, et qu'il est juste assez vite. Plus les bugs déjà corrigés (48 kHz, ABAC), une
+  salle bruyante, une playlist sans blanc et une pause.
+- **Moteur, FFT, filtre** (`engine`, `fft`, `noise`) et **enregistrements**
+  (`recordings.test.js`) : la chaîne enregistrer → fichier → rejeu, puis vos vrais
+  enregistrements s'ils ont une référence.
+
+### Banc complet (avant de garder un changement, ~1 min)
+
+```powershell
+bun run bench
+```
+
+66 écoutes en 6 groupes, avec des taux de réussite plutôt qu'un seul cas qui passe :
+4 grilles (AABA, ABAC, rhythm changes, blues) à 3 tempos et 2 graines, 48 kHz, variantes
+(intro et tag, breaks, balais, sans batterie, two-beat, tempo qui accélère, autre tonalité,
+arrivée en cours de route, swing léger), 3 salles bruyantes, playlists et pauses. Le résultat
+est comparé à la référence `tools/bench-baseline.json` ; le banc sort en erreur si un groupe
+recule. `bun run bench:save` enregistre une nouvelle référence, `--only salles` lance un seul
+groupe, `--detail` montre chaque écoute.
+
+Résultats actuels (relevés toutes les 0,25 s pendant toute l'écoute, y compris le début où
+l'appli cherche encore) :
+
+| Groupe | Tempo | Compte juste | Doré | Doré mais faux | Juste dès | Forme | Place dans le chorus |
+|---|---|---|---|---|---|---|---|
+| grilles | 100 % | 84 % | 42 % | 0 % | 18 s | 100 % | 89 % |
+| 48 kHz | 100 % | 84 % | 53 % | 0 % | 32 s | 100 % | 100 % |
+| variantes | 100 % | 80 % | 50 % | 1 % | 13 s | 100 % | 94 % |
+| salles bruyantes | 100 % | 52 % | 23 % | 1 % | 114 s | 75 % | 47 % |
+| playlists | 100 % | 81 % | 28 % | 1 % | 121 s | 83 % | 80 % |
+| pause de 4 s | 100 % | 56 % | 2 % | 0 % | 66 s | 50 % | 62 % |
+
+*Doré mais faux* est le chiffre qui compte le plus pour un danseur : quand le compte est doré,
+il est juste dans 99 à 100 % des cas. *Juste dès* : médiane du moment où le compte devient
+juste et le reste. Dans les playlists, le nouveau morceau est repéré dans 83 % des cas, y
+compris sans blanc entre les deux.
+
+### Autres outils
+
 ```powershell
 bun tools/simulate.js 160 aaba 3
 ```
 
-Le second affiche, toutes les 10 s, ce que le moteur a compris (arguments : BPM, `aaba` ou
-`blues`, nombre de chorus, début de l'écoute en secondes, graine).
+affiche toutes les 10 s ce que le moteur a compris (arguments : BPM, `aaba`, `abac`, `rhythm`
+ou `blues`, nombre de chorus, début de l'écoute en secondes, graine).
 
 ```powershell
-bun tools/noise-bench.js 1,2,3
+bun run noise
 ```
 
-Ce banc d'essai fait entendre les mêmes morceaux à travers une salle simulée
-(`src/demo/room.js` : petite enceinte, réverbération, souffle, brouhaha, pas, claquements),
-filtre coupé puis activé. Sur 9 écoutes par salle (forme = AABA ou blues reconnu à la fin) :
+compare filtre coupé et activé à travers une salle simulée (`src/demo/room.js` : petite
+enceinte, réverbération, souffle, brouhaha, pas, claquements). Sur 9 écoutes par salle (forme
+reconnue à la fin) :
 
-| Salle | Tempo et temps, sans → avec filtre | Forme, sans → avec filtre |
-|---|---|---|
-| calme (conversations 12 dB sous la musique) | 100 % → 100 % | 89 % → 100 % |
-| bal (4 dB sous la musique) | 100 % → 100 % | 22 % → 89 % |
-| bondé (aussi fort que la musique) | 89 % → 100 % | 0 % → 44 % |
+| Salle | Tempo et temps | « 1 », sans → avec filtre | Forme, sans → avec filtre |
+|---|---|---|---|
+| calme (conversations 12 dB sous la musique) | 100 % | 100 % → 100 % | 78 % → 100 % |
+| bal (4 dB sous la musique) | 100 % | 78 % → 100 % | 33 % → 67 % |
+| bondé (aussi fort que la musique) | 100 % | 78 % → 89 % | 0 % → 56 % |
 
-État actuel sur le synthétique : tempo à ±1 % de 120 à 240 BPM, temps à ±40 ms, « 1 » trouvé en
-10 à 20 s, forme AABA reconnue en 50 à 90 s, blues en ~40 s, y compris en arrivant en cours de
-morceau.
+### Vrai son : enregistrer puis rejouer
+
+Le synthétique ne remplace pas une vraie soirée. Dans **Réglages**, cochez **Enregistrer mes
+écoutes** : l'appli garde le son exactement tel que le moteur l'a reçu, avec vos tapes
+« C'est le 1 » et « Début de chorus », et propose **Télécharger le .wav** à la fin de
+l'écoute (12 min au plus ; rien n'est envoyé nulle part). Déposez le fichier dans
+`recordings/` (non versionné), puis :
+
+```powershell
+bun run replay
+```
+
+Le moteur réécoute le fichier sans appliquer vos tapes, et les prend comme vérité : sur
+chaque « C'est le 1 », l'appli affichait-elle 1 ? sur chaque « Début de chorus », était-elle
+au début d'un chorus ? `bun tools/replay.js recordings --save` fige le résultat comme
+référence ; `bun test` vérifie ensuite que l'analyse ne recule pas sur vos enregistrements.
+N'importe quel WAV marche aussi (sans tapes, on ne mesure que le tempo et la forme).
 
 ## En lien Claude (test sans installation)
 
@@ -132,15 +194,18 @@ allumé pendant l'écoute et fonctionne hors connexion.
 
 ## Limites connues
 
-- **Testé seulement sur de la musique synthétique** : les vrais enregistrements (souffle,
-  tempo qui bouge, intros, breaks, fins de morceau) restent à éprouver. Le bruit de salle
-  aussi est simulé : le filtre reste à essayer dans une vraie soirée.
-- Dans une salle très bruyante, le « 1 » contre le « 3 » et la forme deviennent fragiles ;
-  le tempo et les temps tiennent.
+- **Éprouvé surtout sur de la musique synthétique**, bruit de salle compris. Les
+  enregistrements de vraies soirées (voir « Tests ») sont le moyen de le vérifier.
+- **Sans batterie**, un AABA reste gris : sans charleston sur 2 et 4 ni crash, le « 1 »
+  contre le « 3 » n'est pas tranché (le tempo et les temps tiennent). Le blues sans batterie
+  passe mieux grâce à son harmonie.
+- **Après une pause** de quelques secondes, l'appli reprend l'analyse de la forme à zéro :
+  le compte revient vite, la place dans le chorus plus lentement.
+- **Salle bondée** : le tempo et les temps tiennent ; la forme et le « 1 » du 8 deviennent
+  fragiles, et l'appli reste alors grise plutôt que de se tromper en doré.
 - Formes reconnues : sections de 8 mesures (AABA, ABAC, 16 mesures) et blues de 12. Les
-  intros, tags, chorus raccourcis ou formes irrégulières peuvent dérouter l'analyse.
-- Le « 1 » contre le « 3 » et la parité des 8 restent les points les plus fragiles : d'où les
-  boutons de correction.
+  chorus raccourcis et les formes irrégulières peuvent dérouter l'analyse ; d'où les boutons
+  de correction.
 - Le mode hors ligne (service worker) n'a pas pu être vérifié dans le navigateur de
   développement utilisé ; il est standard mais à confirmer sur l'iPhone.
 
@@ -149,10 +214,11 @@ allumé pendant l'écoute et fonctionne hors connexion.
 ```
 index.html, manifest.webmanifest, sw.js   page, installation, hors ligne
 src/analysis/   moteur d'analyse (sans DOM)
-src/audio/      sources audio et processeur Web Audio
+src/audio/      sources audio, processeur Web Audio, enregistrement (.wav)
 src/ui/         cadran et historique
 src/demo/       orchestre synthétique (démo et tests)
-tests/          tests (bun test)
-tools/          serveur local, simulateur, génération des icônes
+tests/          tests rapides (bun test)
+tools/          banc complet, rejeu, simulateur, scénarios, serveur local, icônes
+recordings/     vos écoutes enregistrées (non versionnées)
 icons/          icônes de l'appli
 ```

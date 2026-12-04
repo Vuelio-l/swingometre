@@ -109,13 +109,11 @@ export function runGroup(name, { verbose = false } = {}) {
   }
   if (verbose) {
     console.table(
-      rows.map((x) => ({
+      rows.map(({ nDoré, nDoréFaux, ...x }) => ({
         ...x,
         compte: `${Math.round(100 * x.compte)} %`,
         doré: `${Math.round(100 * x.doré)} %`,
         dorFaux: `${Math.round(100 * x.dorFaux)} %`,
-        nDoré: undefined,
-        nDoréFaux: undefined,
         justeDès: x.justeDès === null ? '—' : `${Math.round(x.justeDès)} s`,
         sauts: x.sauts.toFixed(1),
         place: `${Math.round(100 * x.place)} %`,

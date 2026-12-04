@@ -4,6 +4,7 @@ import { Engine } from './analysis/engine.js';
 import { AudioInput, canCaptureSystemAudio, isFramed } from './audio/input.js';
 import { Dial } from './ui/dial.js';
 import { renderHistory, renderJournal } from './ui/history.js';
+import { Recorder } from './audio/recorder.js';
 
 const $ = (id) => document.getElementById(id);
 const dial = new Dial($('dial'));
@@ -32,11 +33,16 @@ let offsetMs = Number(store.get('swingometre.offsetMs') || 0);
 // Filtre anti-bruit : actif par défaut, et seulement quand le son vient du micro.
 let denoiseMic = store.get('swingometre.denoise') !== '0';
 let kindNow = null;
+// Enregistrement des écoutes (désactivé par défaut) : son + tapes, à télécharger.
+let recordOn = store.get('swingometre.record') === '1';
+const recorder = new Recorder();
+let savedUrl = null;
 const seen = { bars: -1, struct: '', events: -1, bar: null };
 
 const input = new AudioInput({
   onSamples: (samples) => {
     if (!engine) engine = new Engine({ sampleRate: input.sampleRate, denoise: kindNow === 'mic' && denoiseMic });
+    recorder.push(samples, input.sampleRate);
     engine.push(samples);
   },
   onEnded: () => stop('Fin du morceau'),
@@ -56,6 +62,11 @@ $('offset').addEventListener('input', (e) => {
   offsetMs = Number(e.target.value);
   $('offsetOut').textContent = `${offsetMs} ms`;
   store.set('swingometre.offsetMs', String(offsetMs));
+});
+$('record').checked = recordOn;
+$('record').addEventListener('change', (e) => {
+  recordOn = e.target.checked;
+  store.set('swingometre.record', recordOn ? '1' : '0');
 });
 $('denoise').checked = denoiseMic;
 $('denoise').addEventListener('change', (e) => {
@@ -83,15 +94,28 @@ const flash = (btn) => {
   btn.animate([{ boxShadow: '0 0 0 6px rgba(255,201,77,.35)' }, { boxShadow: '0 0 0 0 rgba(255,201,77,0)' }], { duration: 450 });
 };
 $('tapOne').addEventListener('click', (e) => {
-  if (engine?.tapOne(now())) flash(e.currentTarget);
+  const t = now();
+  recorder.mark('one', t);
+  if (engine?.tapOne(t)) flash(e.currentTarget);
 });
 $('tapChorus').addEventListener('click', (e) => {
-  if (engine?.tapChorus(now())) flash(e.currentTarget);
+  const t = now();
+  recorder.mark('chorus', t);
+  if (engine?.tapChorus(t)) flash(e.currentTarget);
 });
 // scaleTempo multiplie la période : ×0,5 sur la période = tempo × 2.
-$('tempoDouble').addEventListener('click', () => engine?.scaleTempo(0.5));
-$('tempoHalf').addEventListener('click', () => engine?.scaleTempo(2));
-$('auto').addEventListener('click', () => engine?.clearOverrides());
+$('tempoDouble').addEventListener('click', () => {
+  recorder.mark('tempo×2', now());
+  engine?.scaleTempo(0.5);
+});
+$('tempoHalf').addEventListener('click', () => {
+  recorder.mark('tempo÷2', now());
+  engine?.scaleTempo(2);
+});
+$('auto').addEventListener('click', () => {
+  recorder.mark('auto', now());
+  engine?.clearOverrides();
+});
 
 // ——— Démarrage / arrêt ———
 function toast(msg) {
@@ -124,6 +148,7 @@ async function start(kind, file = null) {
   $('go').disabled = true;
   engine = null;
   kindNow = kind;
+  if (recordOn) recorder.start({ kind, denoise: kind === 'mic' && denoiseMic, offsetMs });
   seen.bars = -1;
   seen.events = -1;
   try {
@@ -143,6 +168,7 @@ async function start(kind, file = null) {
     console.error(err);
     toast(explain(err, kind));
     input.stop();
+    recorder.stop(); // écoute avortée : rien à garder
     setStatus('idle', 'En pause');
     $('where').textContent = 'Lancez l’écoute';
   } finally {
@@ -153,6 +179,7 @@ async function start(kind, file = null) {
 async function stop(reason = null) {
   running = false;
   input.stop();
+  offerRecording();
   $('go').textContent = 'Écouter';
   $('go').classList.remove('stop');
   document.querySelector('.dock').classList.remove('running');
@@ -161,6 +188,21 @@ async function stop(reason = null) {
   $('count').classList.add('idle');
   wakeLock?.release().catch(() => {});
   wakeLock = null;
+}
+
+/** Fin d'une écoute enregistrée : lien de téléchargement du .wav. */
+function offerRecording() {
+  const rec = recorder.stop({ bpm: engine?.bpm ?? null, events: engine?.events ?? [] });
+  if (!rec) return;
+  if (savedUrl) URL.revokeObjectURL(savedUrl);
+  savedUrl = URL.createObjectURL(new Blob([rec.buffer], { type: 'audio/wav' }));
+  const total = Math.round(rec.seconds);
+  const m = Math.floor(total / 60);
+  const s = String(total % 60).padStart(2, '0');
+  $('savedLen').textContent = m ? `(${m} min ${s} s)` : `(${total} s)`;
+  $('savedLink').href = savedUrl;
+  $('savedLink').download = rec.name;
+  $('saved').hidden = false;
 }
 
 async function keepAwake() {

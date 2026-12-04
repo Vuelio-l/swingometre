@@ -453,7 +453,11 @@ export class Engine {
     // doré (plafond sous le seuil de 0,5) : sur des écoutes bruitées, il se trompait encore
     // dans 5 à 10 % des cas.
     if (res.phraseOffset !== null) {
-      res.confidence.phrase = contrast ? Math.max(settle, res.confidence.form) : Math.min(0.45, res.confidence.phrase, settle);
+      // Une forme qui vient d'apparaître doit tenir quelques mesures avant de garantir le 8.
+      const fresh = Math.min(1, this.stable.count / 3);
+      res.confidence.phrase = contrast
+        ? Math.max(settle, res.confidence.form * fresh)
+        : Math.min(0.45, res.confidence.phrase, settle);
     }
     if (res.status === 'form') {
       res.confidence.form = contrast ? Math.max(res.confidence.form, settle) : Math.min(0.3, res.confidence.form);

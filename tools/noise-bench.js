@@ -46,7 +46,7 @@ export function bench(seeds = [1, 2]) {
         tempo: pct(acc.tempo),
         temps: pct(acc.beat),
         '« 1 »': pct(acc.one),
-        '8': pct(acc.eight),
+        '« 8 »': pct(acc.eight),
         forme: pct(acc.form),
         place: pct(acc.place),
         'forme en': ok.length ? `${Math.round(ok.reduce((a, b) => a + b, 0) / ok.length)} s` : '—',

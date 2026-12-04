@@ -222,6 +222,9 @@ button, input, summary { font: inherit; color: inherit; }
 .settings input[type="range"] { width: min(320px, 90%); accent-color: var(--gold); }
 .settings label.toggle { flex-direction: row; justify-content: center; gap: 8px; margin-top: 14px; color: var(--text); }
 .settings input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--gold); }
+.saved { width: 100%; margin: 0; text-align: center; font-size: 13px; color: var(--muted); }
+.saved a { color: var(--gold); }
+.dock.running .saved { display: none; }
 .hint { margin: 6px auto 0; max-width: 420px; }
 
 .toast {

@@ -24,6 +24,7 @@ const GAMMA = 1000; // compression log : log1p(GAMMA * amplitude)
 
 /** Réglages du filtre anti-bruit (mesurés avec tools/noise-bench.js). */
 export const DENOISE = {
+  bandFloor: true, // soustraire le plancher de bruit des bandes d'attaque
   bandRiseDb: 4, // remontée du plancher des bandes d'attaque, dB/s
   bandKeep: 0.1, // part du signal toujours gardée après soustraction
   lowCutHz: 60, // bandes ignorées pour les attaques
@@ -158,7 +159,7 @@ export class FeatureExtractor {
       let e = 0;
       for (let k = lo; k <= hi; k++) e += mag[k] * mag[k];
       let amp = Math.sqrt(e / (hi - lo + 1));
-      if (this.denoise) amp = FeatureExtractor.clean(this.bandFloor, b, amp, this.bandRise, DENOISE.bandKeep);
+      if (this.denoise && DENOISE.bandFloor) amp = FeatureExtractor.clean(this.bandFloor, b, amp, this.bandRise, DENOISE.bandKeep);
       bandLog[b] = Math.log1p(GAMMA * amp);
     }
     let flux = 0;

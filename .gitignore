@@ -4,8 +4,10 @@ node_modules/
 .DS_Store
 Thumbs.db
 
-# Morceaux de test personnels (droits d'auteur)
+# Morceaux de test et enregistrements personnels (droits d'auteur)
 /audio/
+/recordings/*
+!/recordings/LISEZMOI.md
 *.mp3
 *.wav
 *.flac
