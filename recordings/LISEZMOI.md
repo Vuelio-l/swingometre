@@ -1,8 +1,8 @@
 # Enregistrements
 
 Déposez ici les écoutes enregistrées par l'appli (Réglages → « Enregistrer mes écoutes »,
-puis « Télécharger le .wav » à la fin de l'écoute). Elles ne sont pas versionnées : la
-musique reste chez vous.
+puis « Télécharger » à la fin de l'écoute) : un .wav, ou un .zip depuis le lien Claude, à
+déposer tel quel. Elles ne sont pas versionnées : la musique reste chez vous.
 
 ```powershell
 bun tools/replay.js recordings

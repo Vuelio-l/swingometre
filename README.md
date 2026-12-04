@@ -165,8 +165,9 @@ reconnue à la fin) :
 Le synthétique ne remplace pas une vraie soirée. Dans **Réglages**, cochez **Enregistrer mes
 écoutes** : l'appli garde le son exactement tel que le moteur l'a reçu, avec vos tapes
 « C'est le 1 » et « Début de chorus », et propose **Télécharger le .wav** à la fin de
-l'écoute (12 min au plus ; rien n'est envoyé nulle part). Déposez le fichier dans
-`recordings/` (non versionné), puis :
+l'écoute (12 min au plus ; rien n'est envoyé nulle part). Depuis le lien Claude, le
+fichier arrive en **.zip** (la visionneuse n'accepte pas les .wav) : inutile de le
+décompresser. Déposez le fichier dans `recordings/` (non versionné), puis :
 
 ```powershell
 bun run replay
@@ -182,8 +183,11 @@ N'importe quel WAV marche aussi (sans tapes, on ne mesure que le tempo et la for
 
 L'appli est aussi publiée en artefact privé sur claude.ai. Le cadre de la page y bloque le
 micro et le partage d'écran : on teste avec **📁 Fichier** (un vrai morceau) ou **✨ Démo**.
+Avec **Enregistrer mes écoutes**, on peut y taper les « 1 » d'un vrai morceau et récupérer
+l'écoute en .zip pour le rejeu.
 Pour republier après une modification, publier les fichiers servis (`index.html`,
-`manifest.webmanifest`, `sw.js`, `src/`, `icons/`).
+`manifest.webmanifest`, `sw.js`, `src/`, `icons/`). L'artefact déclare la capacité
+`downloads` (téléchargement de l'enregistrement).
 
 ## Sur l'iPhone
 

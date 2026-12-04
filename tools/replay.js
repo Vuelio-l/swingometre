@@ -4,7 +4,7 @@
 //  - « Début de chorus » : il devait tomber sur la première mesure d'un chorus.
 // Le moteur n'applique pas les tapes ici : on mesure l'analyse automatique.
 //
-//   bun tools/replay.js [fichier.wav | dossier]     (par défaut : recordings/)
+//   bun tools/replay.js [fichier.wav | fichier.zip | dossier]     (par défaut : recordings/)
 //   bun tools/replay.js recordings --save           enregistre la référence (*.expected.json)
 //   bun tools/replay.js recordings --json           résultats en JSON
 //
@@ -13,6 +13,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseWav } from '../src/audio/wav.js';
+import { unzipOne } from '../src/audio/zip.js';
 import { Engine } from '../src/analysis/engine.js';
 
 const SURE = 0.5;
@@ -40,8 +41,10 @@ function judge(engine, mark) {
 
 /** Rejoue un fichier ; renvoie le résumé. */
 export function replayFile(path, { denoise } = {}) {
-  const buf = readFileSync(path);
-  const wav = parseWav(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  // Un .zip vient du lien Claude : le .wav est dedans, sans compression.
+  let bytes = new Uint8Array(readFileSync(path));
+  if (/\.zip$/i.test(path)) bytes = unzipOne(bytes, '.wav').data;
+  const wav = parseWav(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
   const meta = wav.meta ?? {};
   const engine = new Engine({ sampleRate: wav.sampleRate, denoise: denoise ?? !!meta.denoise });
   const marks = (meta.marks ?? []).filter((m) => m.type === 'one' || m.type === 'chorus').sort((a, b) => a.t - b.t);
@@ -96,18 +99,18 @@ export function listRecordings(target) {
   if (!existsSync(target)) return [];
   if (statSync(target).isFile()) return [target];
   return readdirSync(target)
-    .filter((f) => f.toLowerCase().endsWith('.wav'))
+    .filter((f) => /\.(wav|zip)$/i.test(f))
     .map((f) => join(target, f));
 }
 
-export const expectedPath = (wavPath) => wavPath.replace(/\.wav$/i, '.expected.json');
+export const expectedPath = (wavPath) => wavPath.replace(/\.(wav|zip)$/i, '.expected.json');
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const target = args.find((a) => !a.startsWith('--')) ?? 'recordings';
   const files = listRecordings(target);
   if (!files.length) {
-    console.log(`Aucun fichier .wav dans ${target}.`);
+    console.log(`Aucun fichier .wav ou .zip dans ${target}.`);
     process.exit(0);
   }
   const pct = (x) => (x === null ? '—' : `${Math.round(100 * x)} %`);

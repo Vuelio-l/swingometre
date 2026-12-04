@@ -5,6 +5,7 @@ import { AudioInput, canCaptureSystemAudio, isFramed } from './audio/input.js';
 import { Dial } from './ui/dial.js';
 import { renderHistory, renderJournal } from './ui/history.js';
 import { Recorder } from './audio/recorder.js';
+import { zipOne } from './audio/zip.js';
 
 const $ = (id) => document.getElementById(id);
 const dial = new Dial($('dial'));
@@ -37,6 +38,18 @@ let kindNow = null;
 let recordOn = store.get('swingometre.record') === '1';
 const recorder = new Recorder();
 let savedUrl = null;
+let savedRec = null;
+// Dans la visionneuse de claude.ai (lien Claude), un lien de téléchargement ne fait rien :
+// on passe par son service de téléchargement, qui accepte les .zip mais pas les .wav.
+let claudeDownloads = null;
+if (window.claude?.use) {
+  window.claude
+    .use('downloads')
+    .then((d) => {
+      claudeDownloads = d;
+    })
+    .catch(() => {});
+}
 const seen = { bars: -1, struct: '', events: -1, bar: null };
 
 const input = new AudioInput({
@@ -195,6 +208,7 @@ function offerRecording() {
   const rec = recorder.stop({ bpm: engine?.bpm ?? null, events: engine?.events ?? [] });
   if (!rec) return;
   if (savedUrl) URL.revokeObjectURL(savedUrl);
+  savedRec = rec;
   savedUrl = URL.createObjectURL(new Blob([rec.buffer], { type: 'audio/wav' }));
   const total = Math.round(rec.seconds);
   const m = Math.floor(total / 60);
@@ -202,8 +216,20 @@ function offerRecording() {
   $('savedLen').textContent = m ? `(${m} min ${s} s)` : `(${total} s)`;
   $('savedLink').href = savedUrl;
   $('savedLink').download = rec.name;
+  $('savedLink').textContent = claudeDownloads ? 'Télécharger (.zip)' : 'Télécharger le .wav';
   $('saved').hidden = false;
 }
+
+$('savedLink').addEventListener('click', async (e) => {
+  if (!claudeDownloads || !savedRec) return; // ailleurs, le lien ordinaire suffit
+  e.preventDefault();
+  const zip = zipOne(savedRec.name, new Uint8Array(savedRec.buffer));
+  try {
+    await claudeDownloads.save({ filename: savedRec.name.replace(/\.wav$/, '.zip'), data: new Blob([zip]) });
+  } catch (err) {
+    if (err?.code !== 'declined') toast('Téléchargement impossible ici : ouvrez l’appli en local pour enregistrer.');
+  }
+});
 
 async function keepAwake() {
   try {

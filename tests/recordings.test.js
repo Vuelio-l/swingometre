@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Recorder } from '../src/audio/recorder.js';
 import { encodeWav, parseWav, toInt16 } from '../src/audio/wav.js';
+import { unzipOne, zipOne } from '../src/audio/zip.js';
 import { synthSwing } from '../src/demo/synth.js';
 import { compareToExpected, expectedPath, listRecordings, replayFile } from '../tools/replay.js';
 
@@ -20,6 +21,18 @@ describe('fichiers WAV', () => {
     expect(wav.meta).toEqual(meta);
     expect(wav.samples.length).toBe(1000);
     for (let i = 0; i < 1000; i += 97) expect(wav.samples[i]).toBeCloseTo(x[i], 3);
+  });
+
+  test('dans un .zip (lien Claude) : relu à l’identique', () => {
+    const data = new Uint8Array(encodeWav([toInt16(Float32Array.from({ length: 777 }, (_, i) => Math.cos(i)))], 22050, { a: 1 }));
+    const zip = zipOne('écoute.wav', data);
+    const back = unzipOne(zip, '.wav');
+    expect(back.name).toBe('écoute.wav');
+    expect([...back.data]).toEqual([...data]);
+    // Fin d'archive bien formée : 1 fichier, répertoire central juste avant.
+    const v = new DataView(zip.buffer);
+    expect(v.getUint32(zip.length - 22, true)).toBe(0x06054b50);
+    expect(v.getUint16(zip.length - 12, true)).toBe(1);
   });
 });
 
@@ -37,8 +50,8 @@ describe('enregistrer une écoute puis la rejouer', () => {
     const out = rec.stop({ bpm: 160 });
     const dir = mkdtempSync(join(tmpdir(), 'swing-'));
     try {
-      const path = join(dir, out.name);
-      writeFileSync(path, new Uint8Array(out.buffer));
+      const path = join(dir, out.name.replace(/\.wav$/, '.zip'));
+      writeFileSync(path, zipOne(out.name, new Uint8Array(out.buffer)));
       const r = replayFile(path);
       expect(r.source).toBe('mic');
       expect(Math.abs(r.bpm / 160 - 1)).toBeLessThan(0.01);
