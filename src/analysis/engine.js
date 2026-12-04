@@ -36,8 +36,12 @@ export class Engine {
     this._resetSong();
   }
 
-  _resetSong({ keepTempo = false } = {}) {
+  /** since : depuis combien de secondes le nouveau morceau a probablement commencé. */
+  _resetSong({ keepTempo = false, since = 0 } = {}) {
     if (!keepTempo) this.tempo.reset();
+    this.songId = (this.songId ?? 0) + 1;
+    this.songStart = this.cur - Math.round(since * this.fr);
+    this.pulse = { recent: [], songAlign: null, songPres: null, n: 0, low: 0, gap: null, back: 0, off: 0, first: null };
     this.tracker.reset();
     this.meter.reset();
     this.beats = [];
@@ -127,7 +131,7 @@ export class Engine {
     if (quiet) this.quietFrames++;
     else {
       if (this.quietFrames > 1.5 * this.fr && this.beats.length > 0) {
-        this._resetSong();
+        this._resetSong({ since: 0 });
         this._log('Nouveau morceau', 'song');
       }
       this.quietFrames = 0;
@@ -146,17 +150,27 @@ export class Engine {
       if (est) this._onTempo(est);
     }
     if (this.period) {
-      const oldest = Math.max(0, this.cur - this.cap + 3);
-      for (const b of this.tracker.step(this.envAt, this.cur - 2, oldest, this.period)) this._onBeat(b);
+      const oldest = Math.max(0, this.cur - this.cap + 3, this.songStart);
+      const song = this.songId;
+      for (const b of this.tracker.step(this.envAt, this.cur - 2, oldest, this.period)) {
+        if (this.songId !== song) break;
+        this._onBeat(b);
+      }
     }
   }
 
   _onTempo(est) {
     const period = est.period * this.tempoScale;
     if (this.lockedPeriod && Math.abs(period / this.lockedPeriod - 1) > 0.06) {
+      // Double, moitié, ×1,5 ou ×2/3 du tempo suivi : erreur d'octave de l'estimation
+      // (fréquente dans le bruit), pas un nouveau tempo. Un vrai changement de morceau
+      // passe par un blanc, repéré par la pulsation.
+      // Une estimation sans confiance (blanc, brouhaha) ne compte pas non plus.
+      const ratio = period / this.lockedPeriod;
+      if (est.confidence < 0.15 || [2, 0.5, 1.5, 2 / 3].some((k) => Math.abs(ratio / k - 1) < 0.08)) return;
       this.tempoDrift++;
       if (this.tempoDrift >= 6) {
-        this._resetSong({ keepTempo: true });
+        this._resetSong({ keepTempo: true, since: 3 });
         this._log('Changement de tempo : nouvelle analyse', 'song');
       } else return;
     } else this.tempoDrift = 0;
@@ -230,6 +244,105 @@ export class Engine {
     }
     const d = this.downbeatPhase;
     if (d !== null && mod(prev.index - d, 4) === 3) this._updateStructure();
+    this._pulseUpdate(prev);
+  }
+
+  /**
+   * Blanc entre deux morceaux, même sans silence (micro dans une salle qui parle) :
+   *  - calage : l'attaque tombe-t-elle sur la grille des temps ? (dépend de la phase)
+   *  - présence : la courbe d'attaques est-elle périodique au tempo ? (sans phase)
+   * Les deux s'effondrent pendant le blanc. À la reprise : si la musique revient sur
+   * la grille d'avant le blanc (le suivi des temps se recale tout seul : on compare à la
+   * grille figée au début du blanc) et sur le « 1 », c'était un break du même morceau ;
+   * sinon c'est un nouveau morceau et on recommence l'analyse (en gardant le tempo).
+   */
+  _pulseUpdate(b) {
+    const P = this.period;
+    if (!P) return;
+    const S = this.pulse;
+    const f0 = Math.round(b.frame);
+    let mean = 0;
+    let n = 0;
+    for (let f = Math.round(f0 - P / 2); f < Math.round(f0 + P / 2); f++) {
+      if (f <= this.cur - this.cap + 3 || f > this.cur - 2) continue;
+      mean += this.envS[mod(f, this.cap)];
+      n++;
+    }
+    const align = n && mean > 0 ? this.envS[mod(f0, this.cap)] / (mean / n) : 1;
+    S.recent.push(align);
+    if (S.recent.length > 4) S.recent.shift();
+    const a4 = S.recent.reduce((x, y) => x + y, 0) / S.recent.length;
+    const pres = this._presence(P);
+    b.align = a4;
+    b.presence = pres;
+
+    if (!S.gap) {
+      S.n++;
+      if (S.songAlign === null) {
+        S.songAlign = a4;
+        S.songPres = pres;
+      }
+      // Grille jamais calée sur la musique (souvent un tempo doublé dans le brouhaha) :
+      // on réécoute depuis zéro, tempo compris.
+      if (S.n >= 32 && S.songAlign < 1.12 && S.songPres < 0.15) {
+        this._resetSong({ since: 8 });
+        this._log('Temps mal calés : nouvelle écoute', 'relock');
+        return;
+      }
+      const lowAlign = a4 < 1 + 0.35 * (S.songAlign - 1);
+      const lowPres = pres < 0.5 * S.songPres;
+      S.low = lowAlign && lowPres ? S.low + 1 : 0;
+      // Un blanc ne se cherche que si la grille suivait bien la musique.
+      if (S.low >= 4 && S.n >= 32 && S.songAlign >= 1.25) {
+        S.gap = { start: b.time, frame: b.frame, index: b.index, P: this.lockedPeriod ?? P };
+        S.back = 0;
+        S.off = 0;
+        S.first = null;
+      } else if (S.low === 0) {
+        S.songAlign += (a4 - S.songAlign) / 24;
+        S.songPres += (pres - S.songPres) / 24;
+      }
+      return;
+    }
+    const strong = 1 + 0.6 * (S.songAlign - 1);
+    // Première attaque franche sur la grille depuis le blanc : là où la musique reprend.
+    if (S.first === null && align >= strong) S.first = b.index;
+    const onGrid = a4 >= strong;
+    const music = pres >= 0.6 * S.songPres;
+    S.back = onGrid ? S.back + 1 : 0;
+    S.off = music && !onGrid ? S.off + 1 : 0;
+    const d = this.downbeatPhase;
+    const onOne = d === null || (S.first !== null && mod(S.first - d, 4) === 0);
+    // Décalage du temps actuel par rapport à la grille d'avant le blanc, ramené à ±½ temps.
+    const G = S.gap;
+    let drift = (b.frame - G.frame - (b.index - G.index) * G.P) / G.P;
+    drift -= Math.round(drift);
+    if (S.back >= 2 && onOne && Math.abs(drift) <= 0.15) {
+      S.gap = null;
+      S.low = 0;
+    } else if (S.off >= 4 || S.back >= 2) {
+      this._resetSong({ keepTempo: true, since: 2 });
+      this._log('Nouveau morceau', 'song');
+    }
+  }
+
+  /** Périodicité de la courbe d'attaques au tempo (3 dernières secondes), entre 0 et 1. */
+  _presence(P) {
+    const w = this._window(this.envS, Math.round(3 * this.fr));
+    if (w.length < 2 * P + 4) return 0;
+    let m = 0;
+    for (const v of w) m += v;
+    m /= w.length;
+    let r0 = 0;
+    for (const v of w) r0 += (v - m) ** 2;
+    if (!(r0 > 0)) return 0;
+    let best = 0;
+    for (let lag = Math.round(0.92 * P); lag <= Math.round(1.08 * P); lag++) {
+      let s = 0;
+      for (let k = lag; k < w.length; k++) s += (w[k] - m) * (w[k - lag] - m);
+      best = Math.max(best, (s / r0) * (w.length / (w.length - lag)));
+    }
+    return best;
   }
 
   _finalizeBeat(b, next) {
