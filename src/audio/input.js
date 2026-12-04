@@ -15,8 +15,16 @@ export const isFramed = () => {
   }
 };
 
-export const canCaptureSystemAudio = () =>
-  !!navigator.mediaDevices?.getDisplayMedia && !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+// Seuls Chrome et Edge (ordinateur) savent partager le son d'un onglet ou de l'écran :
+// Firefox et Safari ne partagent que l'image.
+export const canCaptureSystemAudio = () => {
+  const ua = navigator.userAgent;
+  return (
+    !!navigator.mediaDevices?.getDisplayMedia &&
+    /Chrome\/|Edg\//.test(ua) &&
+    !/Firefox|FxiOS|iPhone|iPad|iPod|Android/i.test(ua)
+  );
+};
 
 export class AudioInput {
   constructor({ onSamples, onEnded }) {
