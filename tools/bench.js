@@ -70,6 +70,12 @@ export const GROUPS = {
     })),
 };
 
+function endBpm(song) {
+  const end = song.musicEnd ?? Infinity;
+  const b = song.beats.filter((t) => t < end - 1);
+  return b.length > 8 ? (60 * 8) / (b.at(-1) - b.at(-9)) : song.bpm;
+}
+
 const median = (a) => {
   const v = a.filter((x) => x !== null && Number.isFinite(x)).sort((x, y) => x - y);
   return v.length ? v[v.length >> 1] : null;
@@ -87,10 +93,13 @@ export function runGroup(name, { verbose = false } = {}) {
     const songChanges = r.engine.events.filter((e) => e.text === 'Nouveau morceau').length;
     rows.push({
       écoute: run.name,
-      tempo: Math.abs(r.final.bpm / r.song.bpm - 1) < 0.02,
+      // Tempo de la fin du morceau (il peut avoir accéléré) : écart des derniers temps joués.
+      tempo: Math.abs(r.final.bpm / endBpm(r.song) - 1) < 0.02,
       compte: d.countAcc,
       doré: d.sureShare,
       dorFaux: d.sureWrong,
+      nDoré: d.sureCount,
+      nDoréFaux: d.sureWrongCount,
       justeDès: d.lockAt,
       sauts: d.jumpsPerMin,
       forme: d.finalForm === expected,
@@ -105,6 +114,8 @@ export function runGroup(name, { verbose = false } = {}) {
         compte: `${Math.round(100 * x.compte)} %`,
         doré: `${Math.round(100 * x.doré)} %`,
         dorFaux: `${Math.round(100 * x.dorFaux)} %`,
+        nDoré: undefined,
+        nDoréFaux: undefined,
         justeDès: x.justeDès === null ? '—' : `${Math.round(x.justeDès)} s`,
         sauts: x.sauts.toFixed(1),
         place: `${Math.round(100 * x.place)} %`,
@@ -116,7 +127,8 @@ export function runGroup(name, { verbose = false } = {}) {
     tempo: meanOf(rows.map((x) => (x.tempo ? 1 : 0))),
     compte: meanOf(rows.map((x) => x.compte)),
     doré: meanOf(rows.map((x) => x.doré)),
-    dorFaux: meanOf(rows.map((x) => x.dorFaux)),
+    // Sur l'ensemble du temps doré de toutes les écoutes du groupe.
+    dorFaux: rows.reduce((t, x) => t + x.nDoréFaux, 0) / Math.max(1, rows.reduce((t, x) => t + x.nDoré, 0)),
     justeDès: median(rows.map((x) => x.justeDès)),
     sauts: meanOf(rows.map((x) => x.sauts)),
     forme: meanOf(rows.map((x) => (x.forme ? 1 : 0))),

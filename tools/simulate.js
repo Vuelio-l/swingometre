@@ -145,6 +145,9 @@ export function dancerMetrics(live, expectedForm) {
   }
   const minutes = (live[n - 1].t - live[0].t) / 60 || 1;
   return {
+    samples: n,
+    sureCount: sure.length,
+    sureWrongCount: sure.filter((s) => !s.countOk).length,
     countAcc: live.filter((s) => s.countOk).length / n,
     sureShare: sure.length / n,
     sureWrong: sure.length ? sure.filter((s) => !s.countOk).length / sure.length : 0,

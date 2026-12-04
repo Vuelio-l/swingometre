@@ -51,6 +51,7 @@ export class Engine {
     this.tempoDrift = 0;
     this.meterState = { phase: null, confidence: 0 };
     this.structure = null;
+    this.stable = null;
     this.barsInfo = [];
     this.overrides = { one: null, chorusBar: null };
     this.flags = { tempo: false, one: false, form: null, chorus: null };
@@ -440,9 +441,23 @@ export class Engine {
     const key = `${res.status}|${res.form}|${res.offset}|${res.phraseOffset}`;
     if (this.stable?.key === key) this.stable.count++;
     else this.stable = { key, count: 0 };
+    res.confidence.raw = { phrase: res.confidence.phrase, form: res.confidence.form, parity: res.confidence.parity };
     const settle = Math.min(0.9, this.stable.count / 24);
-    if (res.phraseOffset !== null) res.confidence.phrase = Math.max(res.confidence.phrase, settle);
-    if (res.status === 'form') res.confidence.form = Math.max(res.confidence.form, settle);
+    // Début des phrases (donc le 1 contre le 5 du 8) : mesuré sur des écoutes bruitées, une
+    // phrase « sûre » mais encore instable se trompe une fois sur dix. On exige donc qu'elle
+    // tienne dans la durée ; une fois la forme reconnue, sa stabilité suffit.
+    // Une forme inhabituelle (AAAA : pont pas entendu ; ABCC, ABCD… : harmonie brouillée,
+    // souvent par le bruit) ne garantit rien sur le début des phrases.
+    const contrast = res.status === 'form' && !!res.trusted;
+    // Tant qu'aucune forme courante n'est reconnue, le compte 1/5 reste affiché sans être
+    // doré (plafond sous le seuil de 0,5) : sur des écoutes bruitées, il se trompait encore
+    // dans 5 à 10 % des cas.
+    if (res.phraseOffset !== null) {
+      res.confidence.phrase = contrast ? Math.max(settle, res.confidence.form) : Math.min(0.45, res.confidence.phrase, settle);
+    }
+    if (res.status === 'form') {
+      res.confidence.form = contrast ? Math.max(res.confidence.form, settle) : Math.min(0.3, res.confidence.form);
+    }
     this.structure = res;
 
     if (res.status === 'form' && res.confidence.form > 0.4) {
@@ -556,7 +571,14 @@ export class Engine {
     const conf = {
       tempo: this.tempo.confidence,
       one: this.overrides.one !== null || this.overrides.chorusBar !== null ? 1 : this.meterState.confidence,
-      eight: this.overrides.one !== null ? 1 : Math.min(this.meterState.confidence, s?.confidence?.phrase || s?.confidence?.parity || 0),
+      // Le 1 contre le 5 : la phrase si on l'a, sinon la parité des mesures, jamais dorée seule.
+      eight:
+        this.overrides.one !== null
+          ? 1
+          : Math.min(
+              this.meterState.confidence,
+              s?.phraseOffset != null ? s.confidence.phrase : Math.min(0.45, s?.confidence?.parity ?? 0),
+            ),
       phrase: s?.confidence?.phrase ?? 0,
       form: s?.status === 'form' ? s.confidence.form : 0,
     };

@@ -174,6 +174,7 @@ export function analyzeStructure(bars) {
       res.phraseOffset = mod(fit.offset, 4);
       res.parity = mod(fit.offset, 2);
       res.labels = ['I', 'IV', 'V'];
+      res.trusted = true;
       const sep = Math.min(1, (bluesEv - eightEv) * 4);
       const nCh = Math.min(1, n / 24);
       res.confidence.phrase = Math.min(1, fit.margin * 6) * nCh;
@@ -242,13 +243,31 @@ export function analyzeStructure(bars) {
     return c ? t / c : 0;
   };
 
+  // Accent de batterie (crash) moyen à une position du chorus, relatif à la médiane.
+  const accMed = [...bars.map((b) => b.accent ?? 0)].sort((x, y) => x - y)[n >> 1] || 1e-9;
+  const accentAt = (pos) => {
+    let t = 0;
+    let c = 0;
+    for (let j = mod(pos, L); j < n; j += L) {
+      t += (bars[j].accent ?? 0) / accMed - 1;
+      c++;
+    }
+    return c ? t / c : 0;
+  };
+
+  // Rotation : où commence le chorus parmi les Q sections. Le motif (AABA plus probable
+  // qu'ABAA…) décide le plus souvent ; quand deux rotations donnent le même motif (ABAC et
+  // ACAB s'écrivent tous deux ABAC), on départage par la cadence (un chorus finit sur la
+  // tonique, la moitié de chorus le plus souvent sur une demi-cadence) et par le crash du
+  // batteur, plus fréquent au début du chorus qu'au milieu.
   let best = null;
   for (let rot = 0; rot < Q; rot++) {
     const seq = [];
     for (let k = 0; k < Q; k++) seq.push(posLabels[(k + rot) % Q]);
     const pattern = relabel(seq);
     const c0 = p + 8 * rot;
-    const score = (PATTERN_PRIOR[pattern] ?? 0.1) + 0.15 * (tonicAt(c0 - 1) + 0.5 * tonicAt(c0));
+    const cadence = tonicAt(c0 - 1) + tonicAt(c0 - 2) + 0.5 * tonicAt(c0 - 3) + 0.5 * tonicAt(c0);
+    const score = (PATTERN_PRIOR[pattern] ?? 0.1) + 0.12 * cadence + 0.05 * Math.max(-2, Math.min(2, accentAt(c0)));
     if (!best || score > best.score) best = { rot, pattern, score, c0 };
   }
 
@@ -269,6 +288,9 @@ export function analyzeStructure(bars) {
   res.length = L;
   res.offset = mod(best.c0, L);
   res.labels = best.pattern.split('');
+  // Forme courante en swing (AABA, ABAC, ABAB, AB) : elle peut garantir le début des
+  // phrases. Les autres (AAAA, ABCC, ABCD…) viennent surtout d'une harmonie mal entendue.
+  res.trusted = (PATTERN_PRIOR[best.pattern] ?? 0) >= 0.5 && new Set(res.labels).size > 1;
   res.confidence.form = Math.min(1, Math.max(0, gap) * 2.5) * choruses * Math.max(0.4, phase.confidence);
   return res;
 }
