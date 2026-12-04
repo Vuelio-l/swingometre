@@ -14,9 +14,10 @@ const SMOOTH = [0.06, 0.24, 0.4, 0.24, 0.06];
 const MAX_BARS = 160;
 
 export class Engine {
-  constructor({ sampleRate }) {
+  constructor({ sampleRate, denoise = false }) {
     this.sampleRate = sampleRate;
-    this.fx = new FeatureExtractor(sampleRate);
+    this.fx = new FeatureExtractor(sampleRate, { denoise });
+    this.spikeCap = Infinity;
     this.fr = this.fx.frameRate;
     this.cap = Math.ceil(this.fr * 24);
     this.env = new Float32Array(this.cap);
@@ -49,6 +50,16 @@ export class Engine {
     this.barsInfo = [];
     this.overrides = { one: null, chorusBar: null };
     this.flags = { tempo: false, one: false, form: null, chorus: null };
+  }
+
+  /** Active ou coupe le filtre anti-bruit en cours d'écoute. */
+  setDenoise(on) {
+    this.fx.denoise = !!on;
+    if (!on) this.spikeCap = Infinity;
+  }
+
+  get denoise() {
+    return this.fx.denoise;
   }
 
   /** Échantillons mono (Float32Array) à la fréquence d'échantillonnage du moteur. */
@@ -94,7 +105,8 @@ export class Engine {
   _onFrame(f) {
     const i = f.index;
     const slot = mod(i, this.cap);
-    this.env[slot] = f.flux;
+    // Anti-bruit : un claquement isolé ne doit pas peser plus que quatre attaques normales.
+    this.env[slot] = this.fx.denoise ? Math.min(f.flux, this.spikeCap) : f.flux;
     this.high[slot] = f.high;
     this.rms[slot] = f.rms;
     this.cur = i;
@@ -123,6 +135,12 @@ export class Engine {
     if (this.quietFrames > 0.5 * this.fr) return;
 
     const hopTempo = Math.round(this.fr / 2);
+    if (this.fx.denoise && i % hopTempo === 0 && i > this.fr) {
+      const w = Array.from(this._window(this.env, Math.round(3 * this.fr))).sort((a, b) => a - b);
+      const med = w[Math.floor(w.length / 2)];
+      const q90 = w[Math.floor(w.length * 0.9)];
+      this.spikeCap = Math.max(4 * med, 1.5 * q90, 1e-6);
+    }
     if (i % hopTempo === 0 && i > 4 * this.fr) {
       const est = this.tempo.update(this._window(this.env, Math.round(8 * this.fr)));
       if (est) this._onTempo(est);

@@ -29,11 +29,14 @@ const store = {
   },
 };
 let offsetMs = Number(store.get('swingometre.offsetMs') || 0);
+// Filtre anti-bruit : actif par défaut, et seulement quand le son vient du micro.
+let denoiseMic = store.get('swingometre.denoise') !== '0';
+let kindNow = null;
 const seen = { bars: -1, struct: '', events: -1, bar: null };
 
 const input = new AudioInput({
   onSamples: (samples) => {
-    if (!engine) engine = new Engine({ sampleRate: input.sampleRate });
+    if (!engine) engine = new Engine({ sampleRate: input.sampleRate, denoise: kindNow === 'mic' && denoiseMic });
     engine.push(samples);
   },
   onEnded: () => stop('Fin du morceau'),
@@ -53,6 +56,11 @@ $('offset').addEventListener('input', (e) => {
   offsetMs = Number(e.target.value);
   $('offsetOut').textContent = `${offsetMs} ms`;
   store.set('swingometre.offsetMs', String(offsetMs));
+});
+$('denoise').checked = denoiseMic;
+$('denoise').addEventListener('change', (e) => {
+  denoiseMic = e.target.checked;
+  store.set('swingometre.denoise', denoiseMic ? '1' : '0');
 });
 
 const source = () => document.querySelector('input[name="source"]:checked').value;
@@ -115,6 +123,7 @@ async function start(kind, file = null) {
   setStatus('starting', 'Démarrage…');
   $('go').disabled = true;
   engine = null;
+  kindNow = kind;
   seen.bars = -1;
   seen.events = -1;
   try {
@@ -126,7 +135,8 @@ async function start(kind, file = null) {
     setStatus('listening', 'À l’écoute');
     for (const id of ['tapOne', 'tapChorus', 'tempoDouble', 'tempoHalf', 'auto']) $(id).disabled = false;
     $('where').textContent = 'J’écoute…';
-    $('whereSub').textContent = 'le tempo arrive en quelques secondes';
+    $('whereSub').textContent =
+      kind === 'mic' && denoiseMic ? 'le tempo arrive en quelques secondes · filtre anti-bruit actif' : 'le tempo arrive en quelques secondes';
     await keepAwake();
     requestAnimationFrame(loop);
   } catch (err) {

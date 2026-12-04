@@ -38,6 +38,24 @@ L'analyse se trompe parfois, surtout au début. Quelques tapes suffisent :
 - **×2 / ÷2** : le tempo affiché est deux fois trop lent / rapide.
 - **Auto** : oublier les corrections.
 - **Réglages → décalage** : à augmenter si les temps s'affichent en avance (casque Bluetooth…).
+- **Réglages → filtre anti-bruit (micro)** : activé par défaut, voir plus bas.
+
+## Filtre anti-bruit (micro)
+
+Quand le son vient du micro, l'analyse ignore ce qui n'est pas la musique : souffle et
+ventilation, conversations, pas des danseurs, claquements de mains. Le filtre agit sur ce que
+l'appli calcule, pas sur un son réécouté : il n'ajoute **aucun retard** à l'affichage des temps,
+sur iPhone comme sur ordi, et ne coûte presque rien en calcul.
+
+- **Plancher de bruit** suivi bande de fréquence par bande, puis retiré : le bruit de fond
+  continu disparaît des attaques et de l'harmonie.
+- **Attaques sans l'extrême grave** (< 60 Hz) : les pas et les chocs sur le téléphone ne
+  passent plus pour des temps ; un claquement isolé est plafonné.
+- **Harmonie tenue** : on ne garde d'une note que ce qui dure au moins ~140 ms. Les accords
+  de l'orchestre restent, les voix qui glissent et les bruits brefs s'effacent.
+- **Indépendant du volume** : un micro qui capte 25 dB plus bas donne le même résultat.
+
+Il ne s'applique qu'à la source 🎤 Micro (le fichier, la démo et le son de l'ordi sont propres).
 
 ## Comment ça marche
 
@@ -80,6 +98,20 @@ bun tools/simulate.js 160 aaba 3
 Le second affiche, toutes les 10 s, ce que le moteur a compris (arguments : BPM, `aaba` ou
 `blues`, nombre de chorus, début de l'écoute en secondes, graine).
 
+```powershell
+bun tools/noise-bench.js 1,2,3
+```
+
+Ce banc d'essai fait entendre les mêmes morceaux à travers une salle simulée
+(`src/demo/room.js` : petite enceinte, réverbération, souffle, brouhaha, pas, claquements),
+filtre coupé puis activé. Sur 9 écoutes par salle (forme = AABA ou blues reconnu à la fin) :
+
+| Salle | Tempo et temps, sans → avec filtre | Forme, sans → avec filtre |
+|---|---|---|
+| calme (conversations 12 dB sous la musique) | 100 % → 100 % | 89 % → 100 % |
+| bal (4 dB sous la musique) | 100 % → 100 % | 22 % → 89 % |
+| bondé (aussi fort que la musique) | 89 % → 100 % | 0 % → 44 % |
+
 État actuel sur le synthétique : tempo à ±1 % de 120 à 240 BPM, temps à ±40 ms, « 1 » trouvé en
 10 à 20 s, forme AABA reconnue en 50 à 90 s, blues en ~40 s, y compris en arrivant en cours de
 morceau.
@@ -101,7 +133,10 @@ allumé pendant l'écoute et fonctionne hors connexion.
 ## Limites connues
 
 - **Testé seulement sur de la musique synthétique** : les vrais enregistrements (souffle,
-  tempo qui bouge, intros, breaks, fins de morceau) restent à éprouver.
+  tempo qui bouge, intros, breaks, fins de morceau) restent à éprouver. Le bruit de salle
+  aussi est simulé : le filtre reste à essayer dans une vraie soirée.
+- Dans une salle très bruyante, le « 1 » contre le « 3 » et la forme deviennent fragiles ;
+  le tempo et les temps tiennent.
 - Formes reconnues : sections de 8 mesures (AABA, ABAC, 16 mesures) et blues de 12. Les
   intros, tags, chorus raccourcis ou formes irrégulières peuvent dérouter l'analyse.
 - Le « 1 » contre le « 3 » et la parité des 8 restent les points les plus fragiles : d'où les

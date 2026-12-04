@@ -3,12 +3,17 @@
 
 import { synthSwing } from '../src/demo/synth.js';
 import { Engine } from '../src/analysis/engine.js';
+import { applyRoom } from '../src/demo/room.js';
 
 const mod = (a, n) => ((a % n) + n) % n;
 
-export function simulate({ bpm = 160, tune = 'aaba', choruses = 3, start = 0, seed = 1, sampleRate = 22050, verbose = false } = {}) {
+export function simulate({ bpm = 160, tune = 'aaba', choruses = 3, start = 0, seed = 1, sampleRate = 22050, room = null, gain = 1, denoise = false, verbose = false } = {}) {
   const song = synthSwing({ bpm, tune, choruses, seed, sampleRate });
-  const engine = new Engine({ sampleRate });
+  // room : null (son propre) ou options de applyRoom (salle bruyante entendue au micro).
+  if (room) song.samples = applyRoom(song.samples, sampleRate, { seed: seed + 100, ...room });
+  // gain : volume d'entrée (un micro de téléphone capte souvent bien plus bas).
+  if (gain !== 1) song.samples = song.samples.map((x) => x * gain);
+  const engine = new Engine({ sampleRate, denoise });
   const s0 = Math.round(start * sampleRate);
   const chunk = 1024;
   const checkpoints = [];

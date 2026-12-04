@@ -2,6 +2,16 @@
 //  - flux spectral (attaques) global, graves, médiums, aigus ;
 //  - chroma (12 classes de hauteur) pour l'harmonie, une trame sur quatre ;
 //  - énergie RMS.
+//
+// Filtre anti-bruit (option `denoise`, pour le micro). Il agit sur l'analyse, pas sur
+// un son réécouté, et n'ajoute aucun retard à l'affichage :
+//  - plancher de bruit suivi bande par bande (minimum qui remonte lentement) puis
+//    soustrait : souffle, ventilation, rumeur de fond ;
+//  - attaques calculées sans les bandes sous 60 Hz : pas des danseurs, chocs sur le micro ;
+//  - harmonie : on ne garde dans chaque case de fréquence que ce qui y reste quatre trames
+//    de chroma de suite (~140 ms). Les notes tenues de l'orchestre restent ; les voix qui
+//    glissent et les claquements disparaissent. La compression se fait par rapport au
+//    niveau moyen récent : le résultat ne dépend pas du volume du micro.
 
 import { SpectrumAnalyzer } from './fft.js';
 
@@ -12,9 +22,23 @@ export function hopSizeFor(sampleRate) {
 
 const GAMMA = 1000; // compression log : log1p(GAMMA * amplitude)
 
+/** Réglages du filtre anti-bruit (mesurés avec tools/noise-bench.js). */
+export const DENOISE = {
+  bandRiseDb: 4, // remontée du plancher des bandes d'attaque, dB/s
+  bandKeep: 0.1, // part du signal toujours gardée après soustraction
+  lowCutHz: 60, // bandes ignorées pour les attaques
+  chromaRiseDb: 1.5, // remontée du plancher harmonique, dB/s
+  chromaKeep: 0.15,
+  chromaHold: 4, // durée minimale d'une note, en trames de chroma (~46 ms chacune)
+  chromaGamma: GAMMA, // compression absolue, utilisée si chromaRel = 0
+  chromaRel: 1, // compression relative au niveau moyen des 4 dernières secondes : indépendante du volume du micro
+  chromaRefSec: 4,
+};
+
 export class FeatureExtractor {
-  constructor(sampleRate) {
+  constructor(sampleRate, { denoise = false } = {}) {
     this.sr = sampleRate;
+    this.denoise = denoise;
     this.hop = hopSizeFor(sampleRate);
     this.fluxN = this.hop * 4;
     this.chromaN = this.hop * 16;
@@ -31,6 +55,27 @@ export class FeatureExtractor {
     this.lastChroma = new Float32Array(12);
     this._buildBands();
     this._buildChromaMap();
+    const D = DENOISE;
+    this.bandRise = 10 ** (D.bandRiseDb / 20 / this.frameRate);
+    this.chromaRise = 10 ** (D.chromaRiseDb / 20 / (this.frameRate / this.chromaEvery));
+    this.bandFloor = new Float32Array(this.bands.length);
+    this.chromaFloor = new Float32Array(this.chromaBins.length);
+    // Dernières trames de chroma nettoyées, pour le minimum glissant.
+    this.chromaHold = Math.max(1, D.chromaHold | 0);
+    this.chromaPast = Array.from({ length: this.chromaHold - 1 }, () => new Float32Array(this.chromaBins.length));
+    this.chromaPastAt = 0;
+    this.chromaRef = 0;
+    this.chromaRefA = 1 / (D.chromaRefSec * (this.frameRate / this.chromaEvery));
+    this.chromaClean = new Float32Array(this.chromaBins.length);
+  }
+
+  /** Soustrait un plancher de bruit suivi par « minimum qui remonte lentement ». */
+  static clean(floor, i, x, rise, keep) {
+    let f = floor[i];
+    if (!(f > 0) || x < f) f = x;
+    else f *= rise;
+    floor[i] = f;
+    return Math.max(x - f, keep * x);
   }
 
   _buildBands() {
@@ -55,7 +100,9 @@ export class FeatureExtractor {
     this.lowIdx = [];
     this.midIdx = [];
     this.highIdx = [];
+    this.cleanIdx = [];
     bands.forEach((b, i) => {
+      if (b.centre >= DENOISE.lowCutHz) this.cleanIdx.push(i);
       if (b.centre < 200) this.lowIdx.push(i);
       else if (b.centre < 4000) this.midIdx.push(i);
       else this.highIdx.push(i);
@@ -110,7 +157,9 @@ export class FeatureExtractor {
       const { lo, hi } = bands[b];
       let e = 0;
       for (let k = lo; k <= hi; k++) e += mag[k] * mag[k];
-      bandLog[b] = Math.log1p(GAMMA * Math.sqrt(e / (hi - lo + 1)));
+      let amp = Math.sqrt(e / (hi - lo + 1));
+      if (this.denoise) amp = FeatureExtractor.clean(this.bandFloor, b, amp, this.bandRise, DENOISE.bandKeep);
+      bandLog[b] = Math.log1p(GAMMA * amp);
     }
     let flux = 0;
     let low = 0;
@@ -119,8 +168,13 @@ export class FeatureExtractor {
     if (this.prevBands) {
       const prev = this.prevBands;
       const diff = (b) => Math.max(0, bandLog[b] - prev[b]);
-      for (let b = 0; b < bands.length; b++) flux += diff(b);
-      flux /= bands.length;
+      if (this.denoise) {
+        for (const b of this.cleanIdx) flux += diff(b);
+        flux /= Math.max(1, this.cleanIdx.length);
+      } else {
+        for (let b = 0; b < bands.length; b++) flux += diff(b);
+        flux /= bands.length;
+      }
       for (const b of this.lowIdx) low += diff(b);
       for (const b of this.midIdx) mid += diff(b);
       for (const b of this.highIdx) high += diff(b);
@@ -141,8 +195,26 @@ export class FeatureExtractor {
       const cm = this.chromaFFT.magnitudes(hist, 0);
       chroma = new Float32Array(12);
       const { chromaBins, chromaPcs, chromaW } = this;
-      for (let j = 0; j < chromaBins.length; j++) {
-        chroma[chromaPcs[j]] += chromaW[j] * Math.log1p(GAMMA * cm[chromaBins[j]]);
+      if (this.denoise) {
+        const { chromaFloor, chromaRise, chromaPast, chromaClean: out } = this;
+        const slot = chromaPast.length ? this.chromaPastAt++ % chromaPast.length : 0;
+        let mean = 0;
+        for (let j = 0; j < chromaBins.length; j++) {
+          const c = FeatureExtractor.clean(chromaFloor, j, cm[chromaBins[j]], chromaRise, DENOISE.chromaKeep);
+          let m = c;
+          for (const past of chromaPast) if (past[j] < m) m = past[j];
+          if (chromaPast.length) chromaPast[slot][j] = c;
+          out[j] = m;
+          mean += m;
+        }
+        mean /= chromaBins.length;
+        this.chromaRef = this.chromaRef > 0 ? this.chromaRef + this.chromaRefA * (mean - this.chromaRef) : mean;
+        const g = DENOISE.chromaRel > 0 ? DENOISE.chromaRel / Math.max(this.chromaRef, 1e-7) : DENOISE.chromaGamma;
+        for (let j = 0; j < chromaBins.length; j++) chroma[chromaPcs[j]] += chromaW[j] * Math.log1p(g * out[j]);
+      } else {
+        for (let j = 0; j < chromaBins.length; j++) {
+          chroma[chromaPcs[j]] += chromaW[j] * Math.log1p(GAMMA * cm[chromaBins[j]]);
+        }
       }
       this.lastChroma = chroma;
     }
@@ -152,7 +224,8 @@ export class FeatureExtractor {
       index,
       // Instant associé au flux : milieu de la fenêtre d'analyse.
       time: (this.samplesIn - fluxN / 2) / this.sr,
-      chromaTime: (this.samplesIn - chromaN / 2) / this.sr,
+      // Le minimum glissant du filtre retarde l'harmonie d'une demi-fenêtre : on le compense.
+      chromaTime: (this.samplesIn - chromaN / 2 - (this.denoise ? ((this.chromaHold - 1) / 2) * this.chromaEvery * this.hop : 0)) / this.sr,
       flux,
       low,
       mid,

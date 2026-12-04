@@ -161,7 +161,11 @@ export function analyzeStructure(bars) {
   if (bluesLike) {
     const fit = bluesFit(X);
     res.debug.blues = fit;
-    if (fit.score > 0.2) {
+    // Le bruit de salle atténue toutes les ressemblances : on juge l'accord avec la grille du
+    // blues relativement à la netteté de la répétition (√r12), pas dans l'absolu.
+    const fitRel = fit.score / Math.sqrt(Math.max(r[12], 0.01));
+    res.debug.blues.rel = fitRel;
+    if (fit.score > 0.08 && fitRel > 0.22) {
       res.status = 'form';
       res.form = 'blues';
       res.length = 12;
