@@ -191,10 +191,23 @@ Pour republier après une modification, publier les fichiers servis (`index.html
 
 ## Sur l'iPhone
 
-Le micro de Safari exige une adresse **https**. Une fois l'appli publiée (GitHub Pages,
-Netlify… : c'est un site statique, rien à compiler), ouvrir l'adresse dans Safari puis
+Le micro de Safari exige une adresse **https** : il faut mettre l'appli en ligne une fois.
+C'est un site statique, rien à compiler.
+
+```powershell
+bun run site
+```
+
+prépare le dossier `site/` (seulement la page, l'appli et les icônes : ni tests, ni
+enregistrements). Glissez ce dossier sur <https://app.netlify.com/drop> (compte gratuit, sinon
+le site disparaît au bout d'une heure) ; GitHub Pages marche aussi. Pour une nouvelle version,
+relancez `bun run site` et glissez de nouveau le dossier (Netlify : onglet *Deploys* du site).
+
+Sur l'iPhone, ouvrir l'adresse dans Safari, choisir 🎤 Micro et autoriser le micro, puis
 **Partager → Sur l'écran d'accueil**. L'appli se lance alors en plein écran, garde l'écran
-allumé pendant l'écoute et fonctionne hors connexion.
+allumé pendant l'écoute et fonctionne hors connexion. Faites jouer la musique sur un autre
+appareil (enceinte, ordinateur) : l'iPhone qui joue lui-même la musique baisse le son quand
+le micro s'ouvre.
 
 ## Limites connues
 

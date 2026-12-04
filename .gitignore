@@ -15,3 +15,6 @@ Thumbs.db
 
 # Réglages locaux de Claude Code
 .claude/settings.local.json
+
+# Copie à mettre en ligne (bun run site)
+/site/
