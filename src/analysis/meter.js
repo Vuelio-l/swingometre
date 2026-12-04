@@ -6,7 +6,7 @@
 //  - les changements d'harmonie et les accents forts (crash), plus fréquents sur le 1
 //    que sur le 3.
 
-const mod = (a, n) => ((a % n) + n) % n;
+import { mod } from './music.js';
 
 export class MeterTracker {
   constructor({ decay = 0.993 } = {}) {

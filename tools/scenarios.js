@@ -12,13 +12,12 @@ export function joinSongs(parts) {
   let length = 0;
   for (const { song, gap = 0 } of parts) length += song.samples.length + Math.round(gap * sr);
   const samples = new Float32Array(length);
-  const out = { samples, sampleRate: sr, beats: [], downbeats: [], chorusStarts: [], bars: [], songs: [] };
+  const out = { samples, sampleRate: sr, beats: [], chorusStarts: [], bars: [], songs: [] };
   let offset = 0;
   parts.forEach(({ song, gap = 0 }, k) => {
     samples.set(song.samples, offset);
     const dt = offset / sr;
     out.beats.push(...song.beats.map((t) => t + dt));
-    out.downbeats.push(...song.downbeats.map((t) => t + dt));
     out.chorusStarts.push(...song.chorusStarts.map((t) => t + dt));
     out.bars.push(...song.bars.map((b) => shiftBar(b, dt, k)));
     out.songs.push({ start: dt, musicEnd: song.musicEnd + dt, bpm: song.bpm, form: song.form, formLength: song.formLength });
@@ -42,7 +41,6 @@ export function pauseSong(song, at, len) {
     ...song,
     samples,
     beats: song.beats.map(later),
-    downbeats: song.downbeats.map(later),
     chorusStarts: song.chorusStarts.map(later),
     bars: song.bars.map((b) => ({ ...b, time: later(b.time) })),
     musicEnd: later(song.musicEnd),

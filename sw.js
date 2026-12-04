@@ -1,7 +1,7 @@
 // Service worker : met l'appli en cache pour qu'elle marche hors connexion (piste de danse sans wifi).
 // Stratégie : on sert le cache tout de suite et on le rafraîchit en arrière-plan.
 
-const CACHE = 'swingometre-v5';
+const CACHE = 'swingometre-v6';
 const SHELL = [
   './',
   'index.html',
@@ -9,6 +9,8 @@ const SHELL = [
   'src/styles.css',
   'src/app.js',
   'src/analysis/engine.js',
+  'src/analysis/songs.js',
+  'src/analysis/form.js',
   'src/analysis/features.js',
   'src/analysis/fft.js',
   'src/analysis/tempo.js',

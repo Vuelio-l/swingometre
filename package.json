@@ -9,7 +9,6 @@
     "bench": "bun tools/bench.js",
     "bench:save": "bun tools/bench.js --save",
     "replay": "bun tools/replay.js recordings",
-    "noise": "bun tools/noise-bench.js",
     "simulate": "bun tools/simulate.js",
     "serve": "python tools/serve.py 8765",
     "icons": "python tools/make_icons.py",

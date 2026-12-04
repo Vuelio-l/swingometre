@@ -2,8 +2,7 @@
 // une case par mesure, colorée par section ; l'intensité suit l'énergie de l'orchestre.
 
 import { sectionColor } from './dial.js';
-
-const mod = (a, n) => ((a % n) + n) % n;
+import { mod } from '../analysis/music.js';
 
 export function renderHistory(root, state, currentBar) {
   const bars = state.bars;

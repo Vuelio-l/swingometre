@@ -1,19 +1,24 @@
 // Banc d'essai complet : beaucoup de morceaux synthétiques et de situations, et des taux
 // de réussite plutôt qu'un seul cas qui passe. Plus long que bun test (quelques minutes).
 //
-//   bun tools/bench.js            tableau des résultats, comparé à la référence enregistrée
-//   bun tools/bench.js --save     enregistre les résultats comme nouvelle référence
-//   bun tools/bench.js --only salles   un seul groupe
+//   bun tools/bench.js                 tableau des résultats, comparé à la référence enregistrée
+//   bun tools/bench.js --save          enregistre les résultats comme nouvelle référence
+//   bun tools/bench.js --only "salle bal"   un seul groupe
+//   bun tools/bench.js --detail        une ligne par écoute
+//   bun tools/bench.js --sans-filtre   filtre anti-bruit coupé partout : ce qu'il apporte
+//   bun tools/bench.js --filtre '{"chromaHold":5}'   autres réglages du filtre (voir DENOISE)
 //
 // Sort en erreur (code 1) si un groupe recule nettement par rapport à la référence.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { simulate } from './simulate.js';
 import { synthSwing } from '../src/demo/synth.js';
+import { DENOISE } from '../src/analysis/features.js';
 import { joinSongs, pauseSong } from './scenarios.js';
 
 const BASELINE = new URL('./bench-baseline.json', import.meta.url);
-const ROOMS = { calme: { snr: 20, babbleSnr: 12 }, bal: { snr: 12, babbleSnr: 4 }, bondé: { snr: 6, babbleSnr: 0 } };
+// Salles simulées (src/demo/room.js) : rapport signal/bruit du souffle et des conversations, en dB.
+const ROOMS = { calme: { snr: 20, babbleSnr: 12 }, bal: { snr: 12, babbleSnr: 4 }, bondée: { snr: 6, babbleSnr: 0 } };
 const CH = { aaba: 3, abac: 3, rhythm: 3, blues: 6 };
 
 /** Chaque groupe : une liste d'écoutes { name, opts } (options de simulate). */
@@ -43,12 +48,16 @@ export const GROUPS = {
       [['aaba', 160], ['blues', 150]].map(([tune, bpm]) => ({ name: `${v} ${tune}`, opts: { tune, bpm, choruses: CH[tune], seed: 3, ...o } })),
     );
   },
-  salles: () =>
-    Object.entries(ROOMS).flatMap(([room, r]) =>
-      [['aaba', 150], ['blues', 140]].flatMap(([tune, bpm]) =>
-        [1, 2].map((seed) => ({ name: `${room} ${tune} g${seed}`, opts: { tune, bpm, choruses: CH[tune], seed, room: r, denoise: true } })),
-      ),
-    ),
+  // Micro dans une salle de danse, une salle par groupe.
+  ...Object.fromEntries(
+    Object.entries(ROOMS).map(([room, r]) => [
+      `salle ${room}`,
+      () =>
+        [['aaba', 150], ['blues', 140], ['aaba', 185], ['blues', 165]].flatMap(([tune, bpm]) =>
+          [1, 2].map((seed) => ({ name: `${tune} ${bpm} g${seed}`, opts: { tune, bpm, choruses: CH[tune], seed, room: r, denoise: true } })),
+        ),
+    ]),
+  ),
   playlist: () =>
     [null, ROOMS.bal].flatMap((room) =>
       [[150, 0.4], [152, 2], [180, 1]].map(([bpmB, gap]) => ({
@@ -82,12 +91,12 @@ const median = (a) => {
 };
 const meanOf = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 
-/** Fait tourner un groupe et renvoie ses chiffres. */
-export function runGroup(name, { verbose = false } = {}) {
+/** Fait tourner un groupe et renvoie ses chiffres. noFilter : filtre anti-bruit coupé partout. */
+export function runGroup(name, { verbose = false, noFilter = false } = {}) {
   const runs = GROUPS[name]();
   const rows = [];
   for (const run of runs) {
-    const r = simulate({ ...run.opts, song: run.song ? run.song() : null });
+    const r = simulate({ ...run.opts, ...(noFilter && { denoise: false }), song: run.song ? run.song() : null });
     const d = r.dancer;
     const expected = r.song.form;
     const songChanges = r.engine.events.filter((e) => e.text === 'Nouveau morceau').length;
@@ -145,11 +154,15 @@ if (import.meta.main) {
   const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
   const names = only ? [only] : Object.keys(GROUPS);
   const verbose = args.includes('--detail');
-  const base = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
+  const noFilter = args.includes('--sans-filtre');
+  const tweak = args.includes('--filtre') ? JSON.parse(args[args.indexOf('--filtre') + 1]) : null;
+  if (tweak) Object.assign(DENOISE, tweak);
+  // Réglages modifiés : rien à comparer à la référence, ni à enregistrer.
+  const base = noFilter || tweak ? {} : existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
   const results = {};
   const t0 = performance.now();
   for (const name of names) {
-    results[name] = runGroup(name, { verbose }).summary;
+    results[name] = runGroup(name, { verbose, noFilter }).summary;
     console.log(`… ${name} (${results[name].écoutes} écoutes)`);
   }
   const pct = (x) => (x === undefined ? '' : `${Math.round(100 * x)} %`);
@@ -179,7 +192,7 @@ if (import.meta.main) {
     for (const [m, tol] of Object.entries(WORSE_IF_HIGHER)) if (b[m] !== undefined && s[m] > b[m] + tol) regressions.push(`${k} : ${m} ${pct(b[m])} → ${pct(s[m])}`);
   }
   console.log(`Durée : ${((performance.now() - t0) / 1000).toFixed(0)} s`);
-  if (args.includes('--save')) {
+  if (args.includes('--save') && !noFilter && !tweak) {
     writeFileSync(BASELINE, `${JSON.stringify({ ...base, ...results }, null, 2)}\n`);
     console.log('Référence enregistrée dans tools/bench-baseline.json');
   } else if (regressions.length) {

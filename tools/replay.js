@@ -15,8 +15,7 @@ import { basename, join } from 'node:path';
 import { parseWav } from '../src/audio/wav.js';
 import { unzipOne } from '../src/audio/zip.js';
 import { Engine } from '../src/analysis/engine.js';
-
-const SURE = 0.5;
+import { SURE } from './simulate.js';
 
 /** Ce qu'affichait l'appli sur le temps le plus proche de l'instant t. */
 function nearestBeat(engine, t) {

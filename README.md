@@ -53,6 +53,9 @@ sur iPhone comme sur ordi, et ne coûte presque rien en calcul.
   continu disparaît des attaques et de l'harmonie.
 - **Attaques sans l'extrême grave** (< 60 Hz) : les pas et les chocs sur le téléphone ne
   passent plus pour des temps ; un claquement isolé est plafonné.
+- **Accents plafonnés** : un claquement de mains ou de verres qui tombe sur un temps vaut
+  dix coups de cymbale. Il ne compte pas plus de 1,5 fois l'accent habituel, pour ne plus
+  faire basculer le « 1 » ou le début des phrases pendant de longues secondes.
 - **Harmonie tenue** : on ne garde d'une note que ce qui dure au moins ~140 ms. Les accords
   de l'orchestre restent, les voix qui glissent et les bruits brefs s'effacent.
 - **Indépendant du volume** : un micro qui capte 25 dB plus bas donne le même résultat.
@@ -61,8 +64,8 @@ Il ne s'applique qu'à la source 🎤 Micro (le fichier, la démo et le son de l
 
 ## Comment ça marche
 
-1. **Descripteurs** (`src/analysis/features.js`) : FFT, flux spectral (les attaques) par bandes
-   graves / médiums / aigus, chroma (les 12 notes) pour l'harmonie.
+1. **Descripteurs** (`src/analysis/features.js`) : FFT, flux spectral (les attaques, dans
+   toutes les bandes et dans les aigus seuls), chroma (les 12 notes) pour l'harmonie.
 2. **Tempo** (`tempo.js`) : autocorrélation de la courbe d'attaques, avec un garde-fou contre
    l'erreur d'octave (en swing, les croches ternaires ne tombent pas à mi-temps).
 3. **Temps** (`beats.js`) : boucle à verrouillage de phase qui prédit le temps suivant et se
@@ -73,8 +76,13 @@ Il ne s'applique qu'à la source 🎤 Micro (le fichier, la démo et le son de l
    ressemblent, le pont B tranche ; la bascule de ressemblance donne le début des phrases, la
    répétition donne la longueur du chorus (32 mesures, 16, ou blues de 12), et l'étiquetage
    donne AABA, ABAC… Les accents de batterie (crash en début de section) aident aussi.
+6. **Suivi de la forme** (`form.js`) : l'analyse est refaite à chaque mesure ; une réponse
+   doit tenir plusieurs mesures avant d'être dorée.
+7. **Changement de morceau** (`songs.js`) : un silence, ou une musique qui ne suit plus la
+   grille des temps et ne revient pas sur le « 1 » (sinon, c'était un break).
 
-Tout le moteur (`src/analysis/`) est indépendant du navigateur : il se teste hors ligne.
+`engine.js` relie ces pièces et répond à « où en est-on à l'instant t ? ». Tout le moteur
+(`src/analysis/`) est indépendant du navigateur : il se teste hors ligne.
 
 ## Lancer en local
 
@@ -103,9 +111,10 @@ bun test
   saute pas, et qu'il est juste assez vite. Plus les bugs déjà corrigés (48 kHz, ABAC), une
   salle bruyante, une playlist sans blanc et une pause.
 - **Vrais morceaux** (`tests/real-songs.test.js`) : ceux de `audio/` (non versionnés),
-  décrits dans `tests/real-songs.json` (tempo attendu, défauts connus). Les défauts connus
-  sont des `test.todo` : `bun test --todo` montre où ils en sont. Sans le fichier, le test
-  est ignoré.
+  décrits dans `tests/real-songs.json` (tempo attendu, forme quand on la connaît, défauts
+  connus), écoutés tels quels puis au micro dans une salle simulée. Les défauts connus sont
+  des `test.todo` : `bun test --todo` montre où ils en sont. Sans le fichier, le test est
+  ignoré.
 - **Moteur, FFT, filtre** (`engine`, `fft`, `noise`) et **enregistrements**
   (`recordings.test.js`) : la chaîne enregistrer → fichier → rejeu, puis vos vrais
   enregistrements s'ils ont une référence.
@@ -116,13 +125,13 @@ bun test
 bun run bench
 ```
 
-66 écoutes en 6 groupes, avec des taux de réussite plutôt qu'un seul cas qui passe :
+78 écoutes en 8 groupes, avec des taux de réussite plutôt qu'un seul cas qui passe :
 4 grilles (AABA, ABAC, rhythm changes, blues) à 3 tempos et 2 graines, 48 kHz, variantes
 (intro et tag, breaks, balais, sans batterie, two-beat, tempo qui accélère, autre tonalité,
-arrivée en cours de route, swing léger), 3 salles bruyantes, playlists et pauses. Le résultat
-est comparé à la référence `tools/bench-baseline.json` ; le banc sort en erreur si un groupe
-recule. `bun run bench:save` enregistre une nouvelle référence, `--only salles` lance un seul
-groupe, `--detail` montre chaque écoute.
+arrivée en cours de route, swing léger), 3 salles bruyantes de 8 écoutes chacune, playlists et
+pauses. Le résultat est comparé à la référence `tools/bench-baseline.json` ; le banc sort en
+erreur si un groupe recule. `bun run bench:save` enregistre une nouvelle référence,
+`--only "salle bal"` lance un seul groupe, `--detail` montre chaque écoute.
 
 Résultats actuels (relevés toutes les 0,25 s pendant toute l'écoute, y compris le début où
 l'appli cherche encore) :
@@ -132,12 +141,14 @@ l'appli cherche encore) :
 | grilles | 100 % | 84 % | 42 % | 0 % | 18 s | 100 % | 89 % |
 | 48 kHz | 100 % | 84 % | 53 % | 0 % | 32 s | 100 % | 100 % |
 | variantes | 100 % | 80 % | 50 % | 1 % | 13 s | 100 % | 94 % |
-| salles bruyantes | 100 % | 52 % | 23 % | 1 % | 114 s | 75 % | 47 % |
-| playlists | 100 % | 81 % | 28 % | 1 % | 121 s | 83 % | 80 % |
-| pause de 4 s | 100 % | 56 % | 2 % | 0 % | 66 s | 50 % | 62 % |
+| salle calme | 100 % | 83 % | 46 % | 0 % | 34 s | 100 % | 87 % |
+| salle de bal | 100 % | 78 % | 35 % | 0 % | 34 s | 100 % | 76 % |
+| salle bondée | 100 % | 75 % | 16 % | 1 % | 44 s | 63 % | 49 % |
+| playlists | 100 % | 80 % | 32 % | 2 % | 121 s | 100 % | 73 % |
+| pause de 4 s | 100 % | 61 % | 3 % | 0 % | 95 s | 50 % | 95 % |
 
 *Doré mais faux* est le chiffre qui compte le plus pour un danseur : quand le compte est doré,
-il est juste dans 99 à 100 % des cas. *Juste dès* : médiane du moment où le compte devient
+il est juste dans 98 à 100 % des cas. *Juste dès* : médiane du moment où le compte devient
 juste et le reste. Dans les playlists, le nouveau morceau est repéré dans 83 % des cas, y
 compris sans blanc entre les deux.
 
@@ -151,18 +162,19 @@ affiche toutes les 10 s ce que le moteur a compris (arguments : BPM, `aaba`, `ab
 ou `blues`, nombre de chorus, début de l'écoute en secondes, graine).
 
 ```powershell
-bun run noise
+bun tools/bench.js --sans-filtre
 ```
 
-compare filtre coupé et activé à travers une salle simulée (`src/demo/room.js` : petite
-enceinte, réverbération, souffle, brouhaha, pas, claquements). Sur 9 écoutes par salle (forme
-reconnue à la fin) :
+refait le banc filtre anti-bruit coupé, pour mesurer ce qu'il apporte dans les salles
+simulées (`src/demo/room.js` : petite enceinte, réverbération, souffle, brouhaha, pas,
+claquements). `--filtre '{"chromaHold":5}'` essaie d'autres réglages du filtre. Sur 8 écoutes
+par salle, sans → avec filtre (le tempo est juste partout) :
 
-| Salle | Tempo et temps | « 1 », sans → avec filtre | Forme, sans → avec filtre |
+| Salle | Compte juste | Doré mais faux | Forme reconnue |
 |---|---|---|---|
-| calme (conversations 12 dB sous la musique) | 100 % | 100 % → 100 % | 78 % → 100 % |
-| bal (4 dB sous la musique) | 100 % | 78 % → 100 % | 33 % → 67 % |
-| bondé (aussi fort que la musique) | 100 % | 78 % → 89 % | 0 % → 56 % |
+| calme (conversations 12 dB sous la musique) | 68 % → 83 % | 2 % → 0 % | 88 % → 100 % |
+| bal (4 dB sous la musique) | 60 % → 78 % | 3 % → 0 % | 50 % → 100 % |
+| bondée (aussi fort que la musique) | 50 % → 75 % | 22 % → 1 % | 25 % → 63 % |
 
 ### Vrai son : enregistrer puis rejouer
 
@@ -224,6 +236,11 @@ le micro s'ouvre.
   le compte revient vite, la place dans le chorus plus lentement.
 - **Salle bondée** : le tempo et les temps tiennent ; la forme et le « 1 » du 8 deviennent
   fragiles, et l'appli reste alors grise plutôt que de se tromper en doré.
+- **Vrais morceaux au micro** (deux morceaux testés, dans une salle simulée) : le tempo peut
+  être faux pendant les 10 à 20 premières secondes (un riff à « 3 contre 4 » trompe
+  l'estimation), puis il tient ; un passage sans attaques nettes peut faire perdre les temps
+  quelques secondes (« Temps mal calés : nouvelle écoute »). La forme y reste moins sûre que
+  sur le synthétique.
 - Formes reconnues : sections de 8 mesures (AABA, ABAC, 16 mesures) et blues de 12. Les
   chorus raccourcis et les formes irrégulières peuvent dérouter l'analyse ; d'où les boutons
   de correction.
@@ -234,7 +251,17 @@ le micro s'ouvre.
 
 ```
 index.html, manifest.webmanifest, sw.js   page, installation, hors ligne
-src/analysis/   moteur d'analyse (sans DOM)
+src/analysis/   moteur d'analyse (sans DOM) :
+  engine.js       chef d'orchestre : son → temps, « 1 », compte du 8, place dans la forme
+  features.js     descripteurs (attaques, harmonie) et filtre anti-bruit
+  fft.js          transformée de Fourier
+  tempo.js        tempo (autocorrélation)
+  beats.js        suivi des temps (boucle à verrouillage de phase)
+  meter.js        le « 1 » de la mesure
+  structure.js    forme (sections de 8 mesures, blues) à partir de l'harmonie
+  form.js         suivi de la forme au fil de l'écoute, place de chaque mesure
+  songs.js        changement de morceau sans silence
+  music.js        outils partagés : accords, tonalité
 src/audio/      sources audio, processeur Web Audio, enregistrement (.wav)
 src/ui/         cadran et historique
 src/demo/       orchestre synthétique (démo et tests)

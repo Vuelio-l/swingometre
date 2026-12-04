@@ -1,10 +1,12 @@
-// Petits outils harmoniques partagés : vecteurs chroma, accords, tonalité.
+// Petits outils partagés : modulo, vecteurs chroma (12 notes), accords, tonalité.
+
+/** Modulo toujours positif : mod(-1, 4) = 3. */
+export const mod = (a, n) => ((a % n) + n) % n;
 
 export const NOTE_PC = {
   C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6,
   G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11,
 };
-export const PC_NAME = ['Do', 'Do♯', 'Ré', 'Mi♭', 'Mi', 'Fa', 'Fa♯', 'Sol', 'La♭', 'La', 'Si♭', 'Si'];
 
 export const CHORD_INTERVALS = {
   maj7: [0, 4, 7, 11],
@@ -22,7 +24,7 @@ export function dot(a, b) {
   return s;
 }
 
-/** Centre (retire la moyenne) puis normalise : le cosinus devient une corrélation. */
+/** Centre (retire la moyenne) puis normalise : le produit scalaire devient une corrélation. */
 export function centerNormalize(v) {
   const out = new Float32Array(12);
   let m = 0;
@@ -38,9 +40,9 @@ export function centerNormalize(v) {
   return out;
 }
 
+/** Ajoute à `into` les notes d'un accord (la fondamentale un peu plus forte). */
 export function chordVector(rootPc, quality, weight = 1, into = new Float32Array(12)) {
-  const iv = CHORD_INTERVALS[quality];
-  iv.forEach((x, k) => {
+  CHORD_INTERVALS[quality].forEach((x, k) => {
     into[(rootPc + x) % 12] += weight * (k === 0 ? 1.2 : 1);
   });
   return into;
@@ -55,10 +57,7 @@ for (let r = 0; r < 12; r++) {
 export function chordFit(v) {
   const c = centerNormalize(v);
   let best = -1;
-  for (const t of TEMPLATES) {
-    const s = dot(c, t);
-    if (s > best) best = s;
-  }
+  for (const t of TEMPLATES) best = Math.max(best, dot(c, t));
   return best;
 }
 

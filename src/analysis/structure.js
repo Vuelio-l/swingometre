@@ -4,9 +4,8 @@
 //  3. étiquettes des sections (A, B…) et début du chorus.
 // Tout est recalculé à chaque mesure : la réponse « se décante » au fil des chorus.
 
-import { dot, chordVector, estimateKey } from './music.js';
+import { centerNormalize, chordVector, dot, estimateKey, mod } from './music.js';
 
-const mod = (a, n) => ((a % n) + n) % n;
 const LETTERS = 'ABCDEFGH';
 
 const PATTERN_PRIOR = {
@@ -20,28 +19,13 @@ const BLUES = [
   [[2, 'm7'], [7, '7']], [[7, '7']], [[0, '7']], [[7, '7'], [2, 'm7']],
 ];
 
-function centered(v) {
-  const out = new Float32Array(12);
-  let m = 0;
-  for (let i = 0; i < 12; i++) m += v[i];
-  m /= 12;
-  let n = 0;
-  for (let i = 0; i < 12; i++) {
-    out[i] = v[i] - m;
-    n += out[i] * out[i];
-  }
-  n = Math.sqrt(n) || 1;
-  for (let i = 0; i < 12; i++) out[i] /= n;
-  return out;
-}
-
 const BLUES_TEMPLATES = [];
 for (let t = 0; t < 12; t++) {
   BLUES_TEMPLATES.push(
     BLUES.map((chords) => {
       const v = new Float32Array(12);
       chords.forEach(([deg, q], k) => chordVector(mod(t + deg, 12), q, k === 0 ? 1 : 0.6, v));
-      return centered(v);
+      return centerNormalize(v);
     }),
   );
 }
@@ -105,7 +89,7 @@ export function analyzeStructure(bars) {
   const X = bars.map((b) => {
     const v = new Float32Array(12);
     for (let i = 0; i < 12; i++) v[i] = b.chroma[i] - meanVec[i];
-    return centered(v);
+    return centerNormalize(v);
   });
   const res = {
     status: 'learning',
@@ -155,16 +139,13 @@ export function analyzeStructure(bars) {
   const maxOf = (...v) => Math.max(...v.filter((x) => x !== null), -1);
   const bluesEv = maxOf(r[12], r[24]);
   const eightEv = maxOf(r[8], r[16], r[32]);
-  res.debug = { r, bluesEv, eightEv };
 
   const bluesLike = r[12] !== null && r[12] > eightEv + 0.05 && (r[24] === null || r[24] > maxOf(r[8], r[16]));
   if (bluesLike) {
     const fit = bluesFit(X);
-    res.debug.blues = fit;
     // Le bruit de salle atténue toutes les ressemblances : on juge l'accord avec la grille du
     // blues relativement à la netteté de la répétition (√r12), pas dans l'absolu.
     const fitRel = fit.score / Math.sqrt(Math.max(r[12], 0.01));
-    res.debug.blues.rel = fitRel;
     if (fit.score > 0.08 && fitRel > 0.22) {
       res.status = 'form';
       res.form = 'blues';
@@ -187,7 +168,6 @@ export function analyzeStructure(bars) {
   // Formes à sections de 8 mesures.
   const cue = accentCue(bars, 8);
   const phase = phrasePhase(sim, n, 8, [8, 16, 24, 32], cue);
-  res.debug.phase = { scores: phase.scores, cue: Array.from(cue) };
   if (phase.phase === null) return res;
   const p = phase.phase;
   res.status = 'phrases';
@@ -232,7 +212,7 @@ export function analyzeStructure(bars) {
   const { labels: posLabels, threshold } = greedyLabels(Q, mSim);
 
   // Tonique : sert à départager les rotations (un chorus finit le plus souvent sur la tonique).
-  const tonicVec = centered(chordVector(res.key.tonic, res.key.mode === 'majeur' ? '6' : 'm6'));
+  const tonicVec = centerNormalize(chordVector(res.key.tonic, res.key.mode === 'majeur' ? '6' : 'm6'));
   const tonicAt = (pos) => {
     let t = 0;
     let c = 0;
@@ -371,7 +351,7 @@ function phrasePhase(sim, n, len, lags, cue = null) {
   for (let ph = 0; ph < len; ph++) if (ph !== best && scores[ph] > second) second = scores[ph];
   const b = scores[best];
   const confidence = Math.max(0, Math.min(1, ((b - second) / Math.max(Math.abs(b), 1e-9)) * 3)) * Math.min(1, weight / 40);
-  return { phase: best, confidence, scores: Array.from(scores) };
+  return { phase: best, confidence };
 }
 
 /** Meilleur calage du blues de 12 mesures : tonique et mesure de départ. */

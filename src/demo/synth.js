@@ -69,7 +69,8 @@ export const TUNES = {
   },
 };
 
-function mulberry32(seed) {
+/** Générateur pseudo-aléatoire reproductible (même graine, même suite). */
+export function mulberry32(seed) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -108,9 +109,9 @@ function introBars(tonic, n) {
 }
 
 /**
- * Génère un morceau. Renvoie { samples, sampleRate, bpm, beats, downbeats, chorusStarts,
- * bars, formLength, form, musicEnd }. Les temps renvoyés sont les temps « vrais » (sans
- * le jeu humain). bars[k] : { time, label, kind ('intro' | 'chorus' | 'tag' | 'end'),
+ * Génère un morceau. Renvoie { samples, sampleRate, bpm, beats, chorusStarts, bars,
+ * formLength, form, musicEnd }. Les temps renvoyés sont les temps « vrais » (sans le jeu
+ * humain). bars[k] : { time, label, kind ('intro' | 'chorus' | 'tag' | 'end'),
  * section, posInChorus (null hors chorus), chorus, breakBar, inEight }.
  */
 export function synthSwing({
@@ -217,7 +218,6 @@ export function synthSwing({
   };
 
   const beats = [];
-  const downbeats = [];
   const chorusStarts = [];
   const bars = [];
   let prevRoot = null;
@@ -227,7 +227,6 @@ export function synthSwing({
     // inEight : 0 pour la mesure qui porte le « 1 » du 8 des danseurs, 1 pour celle du « 5 ».
     const inEight = (((j - intro) % 2) + 2) % 2;
     bars.push({ time: t0, label: bar.label, kind: bar.kind, section: bar.section ?? null, posInChorus: bar.posInChorus, chorus: bar.chorus, breakBar: !!bar.breakBar, inEight });
-    downbeats.push(t0);
     if (bar.kind === 'chorus' && bar.posInChorus === 0) chorusStarts.push(t0);
     const chordAt = (beat) => bar.chords[bar.chords.length === 1 ? 0 : beat < 2 ? 0 : 1];
     const nextBar = plan[j + 1] ?? bar;
@@ -316,5 +315,5 @@ export function synthSwing({
   for (let i = 0; i < N; i++) peak = Math.max(peak, Math.abs(out[i]));
   if (peak > 0) for (let i = 0; i < N; i++) out[i] *= 0.8 / peak;
   const musicEnd = barTimes[plan.length - 1];
-  return { samples: out, sampleRate, bpm, beats, downbeats, chorusStarts, bars, formLength: L, form: T.form, musicEnd };
+  return { samples: out, sampleRate, bpm, beats, chorusStarts, bars, formLength: L, form: T.form, musicEnd };
 }

@@ -16,27 +16,22 @@ const el = (name, attrs = {}, parent = null) => {
   return node;
 };
 
-/** Arc de cercle, angles en tours (0 = en haut, sens horaire). */
-function arc(r, a0, a1) {
-  const p = (a) => {
-    const t = a * 2 * Math.PI - Math.PI / 2;
-    return [C + r * Math.cos(t), C + r * Math.sin(t)];
-  };
-  const [x0, y0] = p(a0);
-  const [x1, y1] = p(a1);
-  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${a1 - a0 > 0.5 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
-}
-
+/** Point du cercle de rayon r ; angle a en tours (0 = en haut, sens horaire). */
 const polar = (r, a) => {
   const t = a * 2 * Math.PI - Math.PI / 2;
   return [C + r * Math.cos(t), C + r * Math.sin(t)];
 };
 
-export const sectionColor = (label) => {
-  if (!label) return 'var(--unknown)';
-  const k = { A: 'var(--sec-a)', B: 'var(--sec-b)', C: 'var(--sec-c)', D: 'var(--sec-d)', I: 'var(--sec-a)', IV: 'var(--sec-b)', V: 'var(--sec-c)' };
-  return k[label] ?? 'var(--sec-d)';
-};
+/** Arc de cercle de l'angle a0 à a1 (en tours). */
+function arc(r, a0, a1) {
+  const [x0, y0] = polar(r, a0);
+  const [x1, y1] = polar(r, a1);
+  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${a1 - a0 > 0.5 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+
+// Couleur des sections ; lignes du blues (I, IV, V) comme A, B, C.
+const COLORS = { A: 'var(--sec-a)', B: 'var(--sec-b)', C: 'var(--sec-c)', I: 'var(--sec-a)', IV: 'var(--sec-b)', V: 'var(--sec-c)' };
+export const sectionColor = (label) => (label ? (COLORS[label] ?? 'var(--sec-d)') : 'var(--unknown)');
 
 export class Dial {
   constructor(svg) {

@@ -31,11 +31,7 @@ const store = {
   },
 };
 let offsetMs = Number(store.get('swingometre.offsetMs') || 0);
-// Filtre anti-bruit : actif par défaut, et seulement quand le son vient du micro.
-let denoiseMic = store.get('swingometre.denoise') !== '0';
 let kindNow = null;
-// Enregistrement des écoutes (désactivé par défaut) : son + tapes, à télécharger.
-let recordOn = store.get('swingometre.record') === '1';
 const recorder = new Recorder();
 let savedUrl = null;
 let savedRec = null;
@@ -52,9 +48,24 @@ if (window.claude?.use) {
 }
 const seen = { bars: -1, struct: '', events: -1, bar: null };
 
+/** Case à cocher dont l'état est gardé d'une visite à l'autre. */
+function rememberedBox(id, byDefault) {
+  const box = $(id);
+  const key = `swingometre.${id}`;
+  const saved = store.get(key);
+  box.checked = saved === null ? byDefault : saved === '1';
+  box.addEventListener('change', () => store.set(key, box.checked ? '1' : '0'));
+  return box;
+}
+// Filtre anti-bruit : actif par défaut, et seulement quand le son vient du micro.
+const denoiseBox = rememberedBox('denoise', true);
+// Enregistrement des écoutes (désactivé par défaut) : son + tapes, à télécharger.
+const recordBox = rememberedBox('record', false);
+const denoiseFor = (kind) => kind === 'mic' && denoiseBox.checked;
+
 const input = new AudioInput({
   onSamples: (samples) => {
-    if (!engine) engine = new Engine({ sampleRate: input.sampleRate, denoise: kindNow === 'mic' && denoiseMic });
+    if (!engine) engine = new Engine({ sampleRate: input.sampleRate, denoise: denoiseFor(kindNow) });
     recorder.push(samples, input.sampleRate);
     engine.push(samples);
   },
@@ -76,17 +87,6 @@ $('offset').addEventListener('input', (e) => {
   $('offsetOut').textContent = `${offsetMs} ms`;
   store.set('swingometre.offsetMs', String(offsetMs));
 });
-$('record').checked = recordOn;
-$('record').addEventListener('change', (e) => {
-  recordOn = e.target.checked;
-  store.set('swingometre.record', recordOn ? '1' : '0');
-});
-$('denoise').checked = denoiseMic;
-$('denoise').addEventListener('change', (e) => {
-  denoiseMic = e.target.checked;
-  store.set('swingometre.denoise', denoiseMic ? '1' : '0');
-});
-
 const source = () => document.querySelector('input[name="source"]:checked').value;
 
 $('go').addEventListener('click', () => {
@@ -103,32 +103,25 @@ $('file').addEventListener('change', async (e) => {
 
 // ——— Corrections manuelles ———
 const now = () => input.heardNow(offsetMs);
-const flash = (btn) => {
-  btn.animate([{ boxShadow: '0 0 0 6px rgba(255,201,77,.35)' }, { boxShadow: '0 0 0 0 rgba(255,201,77,0)' }], { duration: 450 });
-};
-$('tapOne').addEventListener('click', (e) => {
-  const t = now();
-  recorder.mark('one', t);
-  if (engine?.tapOne(t)) flash(e.currentTarget);
-});
-$('tapChorus').addEventListener('click', (e) => {
-  const t = now();
-  recorder.mark('chorus', t);
-  if (engine?.tapChorus(t)) flash(e.currentTarget);
-});
+const controls = [];
+/** Bouton de correction : noté dans l'enregistrement, transmis au moteur, puis un éclair s'il a pris. */
+function control(id, mark, act) {
+  const btn = $(id);
+  controls.push(btn);
+  btn.addEventListener('click', () => {
+    const t = now();
+    recorder.mark(mark, t);
+    if (engine && act(t) !== false) {
+      btn.animate([{ boxShadow: '0 0 0 6px rgba(255,201,77,.35)' }, { boxShadow: '0 0 0 0 rgba(255,201,77,0)' }], { duration: 450 });
+    }
+  });
+}
+control('tapOne', 'one', (t) => engine.tapOne(t));
+control('tapChorus', 'chorus', (t) => engine.tapChorus(t));
 // scaleTempo multiplie la période : ×0,5 sur la période = tempo × 2.
-$('tempoDouble').addEventListener('click', () => {
-  recorder.mark('tempo×2', now());
-  engine?.scaleTempo(0.5);
-});
-$('tempoHalf').addEventListener('click', () => {
-  recorder.mark('tempo÷2', now());
-  engine?.scaleTempo(2);
-});
-$('auto').addEventListener('click', () => {
-  recorder.mark('auto', now());
-  engine?.clearOverrides();
-});
+control('tempoDouble', 'tempo×2', () => engine.scaleTempo(0.5));
+control('tempoHalf', 'tempo÷2', () => engine.scaleTempo(2));
+control('auto', 'auto', () => engine.clearOverrides());
 
 // ——— Démarrage / arrêt ———
 function toast(msg) {
@@ -156,25 +149,29 @@ function setStatus(state, text) {
   s.textContent = text;
 }
 
+/** Bouton principal, dock et boutons de correction selon que l'écoute tourne ou non. */
+function showRunning(on) {
+  running = on;
+  $('go').textContent = on ? 'Arrêter' : 'Écouter';
+  $('go').classList.toggle('stop', on);
+  document.querySelector('.dock').classList.toggle('running', on);
+  for (const btn of controls) btn.disabled = !on;
+}
+
 async function start(kind, file = null) {
   setStatus('starting', 'Démarrage…');
   $('go').disabled = true;
   engine = null;
   kindNow = kind;
-  if (recordOn) recorder.start({ kind, denoise: kind === 'mic' && denoiseMic, offsetMs });
+  if (recordBox.checked) recorder.start({ kind, denoise: denoiseFor(kind), offsetMs });
   seen.bars = -1;
   seen.events = -1;
   try {
     await input.start(kind, { file, onStatus: (t) => ($('where').textContent = t) });
-    running = true;
-    $('go').textContent = 'Arrêter';
-    $('go').classList.add('stop');
-    document.querySelector('.dock').classList.add('running');
+    showRunning(true);
     setStatus('listening', 'À l’écoute');
-    for (const id of ['tapOne', 'tapChorus', 'tempoDouble', 'tempoHalf', 'auto']) $(id).disabled = false;
     $('where').textContent = 'J’écoute…';
-    $('whereSub').textContent =
-      kind === 'mic' && denoiseMic ? 'le tempo arrive en quelques secondes · filtre anti-bruit actif' : 'le tempo arrive en quelques secondes';
+    $('whereSub').textContent = `le tempo arrive en quelques secondes${denoiseFor(kind) ? ' · filtre anti-bruit actif' : ''}`;
     await keepAwake();
     requestAnimationFrame(loop);
   } catch (err) {
@@ -189,21 +186,17 @@ async function start(kind, file = null) {
   }
 }
 
-async function stop(reason = null) {
-  running = false;
+function stop(reason = null) {
+  showRunning(false);
   input.stop();
   offerRecording();
-  $('go').textContent = 'Écouter';
-  $('go').classList.remove('stop');
-  document.querySelector('.dock').classList.remove('running');
   setStatus('idle', reason ?? 'En pause');
-  for (const id of ['tapOne', 'tapChorus', 'tempoDouble', 'tempoHalf', 'auto']) $(id).disabled = true;
   $('count').classList.add('idle');
   wakeLock?.release().catch(() => {});
   wakeLock = null;
 }
 
-/** Fin d'une écoute enregistrée : lien de téléchargement du .wav. */
+/** Fin d'une écoute enregistrée : lien de téléchargement (.wav, ou .zip chez claude.ai). */
 function offerRecording() {
   const rec = recorder.stop({ bpm: engine?.bpm ?? null, events: engine?.events ?? [] });
   if (!rec) return;
@@ -295,7 +288,7 @@ function renderPosition(pos) {
 function renderState(state, pos) {
   setChip('chipTempo', state.bpm ? `${Math.round(state.bpm)} BPM` : '—', state.bpm ? state.tempoConfidence : 0);
   const s = state.structure;
-  const manual = engine.overrides.one !== null || engine.overrides.chorusBar !== null;
+  const manual = engine.manual;
   const oneConf = pos?.conf?.one ?? 0;
   setChip('chipOne', manual ? 'à la main' : oneConf >= 0.6 ? 'trouvé' : state.meter.phase !== null ? 'probable' : '—', oneConf);
   const phraseConf = s?.confidence?.phrase ?? 0;

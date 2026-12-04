@@ -10,8 +10,8 @@
 import { synthSwing } from '../src/demo/synth.js';
 import { Engine } from '../src/analysis/engine.js';
 import { applyRoom } from '../src/demo/room.js';
+import { mod } from '../src/analysis/music.js';
 
-const mod = (a, n) => ((a % n) + n) % n;
 // Le chiffre est doré dans l'appli quand conf.eight ≥ 0,5 (voir src/app.js).
 export const SURE = 0.5;
 

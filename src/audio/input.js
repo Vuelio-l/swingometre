@@ -37,11 +37,7 @@ export class AudioInput {
     this.player = null;
     this.feedTimer = null;
     this.firstFrame = null;
-    this.streamRate = 44100;
-  }
-
-  get sampleRate() {
-    return this.streamRate;
+    this.sampleRate = 44100; // fréquence du son transmis
   }
 
   /**
@@ -80,7 +76,6 @@ export class AudioInput {
         const song = synthSwing({ sampleRate: 22050, bpm, tune, choruses: tune === 'blues' ? 8 : 4, seed: Date.now() % 100000 });
         buffer = ctx.createBuffer(1, song.samples.length, song.sampleRate);
         buffer.copyToChannel(song.samples, 0);
-        this.demoInfo = { bpm, tune };
       }
       this._playBuffer(buffer);
       return;
@@ -100,48 +95,29 @@ export class AudioInput {
     const tap = await this._tap();
     src.connect(tap);
     this.nodes.push(src);
-    this.streamRate = ctx.sampleRate;
+    this.sampleRate = ctx.sampleRate;
     this.mode = 'live';
   }
 
-  /** Processeur qui transmet le son capté ; repli sur ScriptProcessor si AudioWorklet manque. */
+  /** Processeur (AudioWorklet) qui transmet le son capté, branché sur une sortie muette. */
   async _tap() {
     const ctx = this.ctx;
     const silent = ctx.createGain();
     silent.gain.value = 0;
     silent.connect(ctx.destination);
-    this.nodes.push(silent);
     this.firstFrame = null;
-    try {
-      if (this.workletCtx !== ctx) {
-        await ctx.audioWorklet.addModule(new URL('./tap-worklet.js', import.meta.url));
-        this.workletCtx = ctx;
-      }
-      const node = new AudioWorkletNode(ctx, 'tap-processor', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 2 });
-      node.port.onmessage = ({ data }) => {
-        if (this.firstFrame === null) this.firstFrame = data.frame;
-        this.onSamples(data.samples);
-      };
-      node.connect(silent);
-      this.nodes.push(node);
-      return node;
-    } catch {
-      const size = 2048;
-      const node = ctx.createScriptProcessor(size, 2, 1);
-      node.onaudioprocess = (e) => {
-        const ins = e.inputBuffer;
-        const out = new Float32Array(ins.length);
-        for (let c = 0; c < ins.numberOfChannels; c++) {
-          const ch = ins.getChannelData(c);
-          for (let i = 0; i < ch.length; i++) out[i] += ch[i] / ins.numberOfChannels;
-        }
-        if (this.firstFrame === null) this.firstFrame = Math.round(ctx.currentTime * ctx.sampleRate) - size;
-        this.onSamples(out);
-      };
-      node.connect(silent);
-      this.nodes.push(node);
-      return node;
+    if (this.workletCtx !== ctx) {
+      await ctx.audioWorklet.addModule(new URL('./tap-worklet.js', import.meta.url));
+      this.workletCtx = ctx;
     }
+    const node = new AudioWorkletNode(ctx, 'tap-processor', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 2 });
+    node.port.onmessage = ({ data }) => {
+      if (this.firstFrame === null) this.firstFrame = data.frame;
+      this.onSamples(data.samples);
+    };
+    node.connect(silent);
+    this.nodes.push(silent, node);
+    return node;
   }
 
   _playBuffer(buffer) {
@@ -156,7 +132,7 @@ export class AudioInput {
     src.start(t0);
     this.player = src;
     this.t0 = t0;
-    this.streamRate = buffer.sampleRate;
+    this.sampleRate = buffer.sampleRate;
     this.mode = 'buffer';
     const chans = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
     let pushed = 0;
@@ -204,7 +180,6 @@ export class AudioInput {
         /* déjà déconnecté */
       }
       if (n.port) n.port.onmessage = null;
-      if ('onaudioprocess' in n) n.onaudioprocess = null;
     }
     this.nodes = [];
     this.mode = null;

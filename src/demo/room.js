@@ -2,16 +2,7 @@
 // petite enceinte (pas de graves), réverbération, souffle, brouhaha de voix,
 // pas des danseurs, claquements. Sert à mesurer l'effet du filtre anti-bruit.
 
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { mulberry32 } from './synth.js';
 
 /** Filtre biquad (formules du « cookbook » RBJ), appliqué sur place. */
 function biquad(x, sr, type, f0, q = 0.707) {
@@ -86,30 +77,28 @@ const rms = (x) => {
   return Math.sqrt(s / x.length);
 };
 
-/** Brouhaha : quelques voix (syllabes harmoniques) dans une boucle de 12 s. */
-function babble(sr, rnd, voices = 6) {
-  const n = Math.round(12 * sr);
+/** Brouhaha : quelques voix (syllabes harmoniques) pendant `seconds` secondes, sans boucle :
+ *  un bruit qui se répéterait (toutes les 12 s, soit 8 mesures à 160 BPM) imiterait une forme. */
+function babble(sr, rnd, seconds, voices = 6) {
+  const n = Math.round(seconds * sr);
   const out = new Float32Array(n);
   for (let v = 0; v < voices; v++) {
     let t = rnd() * 0.5;
-    while (t < 12) {
+    while (t < seconds) {
       const dur = 0.12 + rnd() * 0.15;
       const f0 = 90 + rnd() * 170;
       const glide = 1 + (rnd() - 0.5) * 0.3;
       const s0 = Math.round(t * sr);
       const len = Math.min(n - s0, Math.round(dur * sr));
+      // Timbre de voyelle (formants vers 550 et 1500 Hz), pris au milieu de la syllabe.
+      const fm = f0 * (1 + (glide - 1) / 2);
+      const amp = [1, 2, 3, 4, 5, 6].map((h) => Math.exp(-(((fm * h - 550) / 300) ** 2)) + 0.6 * Math.exp(-(((fm * h - 1500) / 500) ** 2)) + 0.1);
       let phase = 0;
       for (let i = 0; i < len; i++) {
-        const f = f0 * (1 + ((glide - 1) * i) / len);
-        phase += (2 * Math.PI * f) / sr;
-        const env = Math.sin((Math.PI * i) / len);
+        phase += (2 * Math.PI * f0 * (1 + ((glide - 1) * i) / len)) / sr;
         let s = 0;
-        for (let h = 1; h <= 6; h++) {
-          const fh = f * h;
-          const formant = Math.exp(-(((fh - 550) / 300) ** 2)) + 0.6 * Math.exp(-(((fh - 1500) / 500) ** 2)) + 0.1;
-          s += formant * Math.sin(h * phase);
-        }
-        out[s0 + i] += env * s;
+        for (let h = 0; h < 6; h++) s += amp[h] * Math.sin((h + 1) * phase);
+        out[s0 + i] += Math.sin((Math.PI * i) / len) * s;
       }
       t += dur + 0.03 + rnd() * (rnd() < 0.2 ? 0.8 : 0.12);
     }
@@ -143,9 +132,9 @@ export function applyRoom(samples, sampleRate, { seed = 11, snr = 15, babbleSnr 
   for (let i = 0; i < x.length; i++) x[i] += hk * hiss[i];
 
   // Brouhaha de conversations.
-  const bab = babble(sampleRate, rnd);
+  const bab = babble(sampleRate, rnd, x.length / sampleRate);
   const bk = (music * 10 ** (-babbleSnr / 20)) / (rms(bab) || 1);
-  for (let i = 0; i < x.length; i++) x[i] += bk * bab[i % bab.length];
+  for (let i = 0; i < x.length; i++) x[i] += bk * bab[i];
 
   // Pas des danseurs (sourds, irréguliers) et claquements (mains, verres).
   const burst = (t, dur, amp, fn) => {
