@@ -88,7 +88,10 @@ export class TempoEstimator {
     if (half - 1 >= lagMin) {
       const peakNear = (c) => Math.max(this.accAc[c - 1], this.accAc[c], this.accAc[c + 1]);
       this.octaveRatio = peakNear(half) / Math.max(1e-9, peakNear(best));
-      if (this.octaveRatio > 0.5) {
+      // Au-delà de 250 BPM (rare pour danser), il faut une pulsation rapide bien plus nette :
+      // dans le bruit, les croches font souvent croire à un tempo double.
+      const fastBpm = (60 * fr) / half;
+      if (this.octaveRatio > (fastBpm > 250 ? 0.8 : 0.5)) {
         let h = half;
         for (const c of [half - 1, half + 1]) if (c >= lagMin && acc[c] > acc[h]) h = c;
         best = h;

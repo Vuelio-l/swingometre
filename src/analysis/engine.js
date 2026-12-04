@@ -48,7 +48,7 @@ export class Engine {
     this.chromaFrames = this.chromaFrames ?? [];
     this.period = null;
     this.lockedPeriod = null;
-    this.tempoDrift = 0;
+    this.tempoCand = null;
     this.meterState = { phase: null, confidence: 0 };
     this.structure = null;
     this.stable = null;
@@ -162,19 +162,29 @@ export class Engine {
 
   _onTempo(est) {
     const period = est.period * this.tempoScale;
+    // Pas encore de tempo : on n'accepte qu'une estimation un minimum sûre (dans le bruit,
+    // l'estimateur propose n'importe quoi avec une confiance nulle).
+    if (!this.lockedPeriod && est.confidence < 0.15) return;
     if (this.lockedPeriod && Math.abs(period / this.lockedPeriod - 1) > 0.06) {
-      // Double, moitié, ×1,5 ou ×2/3 du tempo suivi : erreur d'octave de l'estimation
-      // (fréquente dans le bruit), pas un nouveau tempo. Un vrai changement de morceau
-      // passe par un blanc, repéré par la pulsation.
-      // Une estimation sans confiance (blanc, brouhaha) ne compte pas non plus.
+      // L'estimation ne suit plus le tempo verrouillé. Une estimation isolée ou incertaine
+      // ne compte pas (brouhaha, break) ; on ne change que si un autre tempo s'impose,
+      // les estimations concordant entre elles pendant plusieurs secondes :
+      //  - un tempo sans rapport (morceau enchaîné sans blanc) : 4 s ;
+      //  - double, moitié, ×3/2 ou ×2/3 : 8 s, car c'est le plus souvent une erreur
+      //    passagère de l'estimation ; mais si elle dure, c'est le tempo verrouillé qui
+      //    était faux (le piège des triolets du swing : 137 au lieu de 200).
       const ratio = period / this.lockedPeriod;
-      if (est.confidence < 0.15 || [2, 0.5, 1.5, 2 / 3].some((k) => Math.abs(ratio / k - 1) < 0.08)) return;
-      this.tempoDrift++;
-      if (this.tempoDrift >= 6) {
-        this._resetSong({ keepTempo: true, since: 3 });
-        this._log('Changement de tempo : nouvelle analyse', 'song');
-      } else return;
-    } else this.tempoDrift = 0;
+      const related = [2, 0.5, 1.5, 2 / 3].some((k) => Math.abs(ratio / k - 1) < 0.08);
+      if (est.confidence < (related ? 0.3 : 0.2)) return;
+      const c = this.tempoCand;
+      if (c && Math.abs(period / c.period - 1) < 0.04) {
+        c.n++;
+        c.period = 0.8 * c.period + 0.2 * period;
+      } else this.tempoCand = { period, n: 1 };
+      if (this.tempoCand.n < (related ? 16 : 8)) return;
+      this._resetSong({ keepTempo: true, since: related ? 8 : 4 });
+      this._log(related ? `Tempo corrigé : ${Math.round((60 * this.fr) / period)} BPM` : 'Changement de tempo : nouvelle analyse', 'song');
+    } else this.tempoCand = null;
     this.period = this._finePeriod(period) ?? period;
     if (!this.lockedPeriod) this.lockedPeriod = period;
     this.lockedPeriod = 0.9 * this.lockedPeriod + 0.1 * period;
