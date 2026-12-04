@@ -29,7 +29,7 @@
       <div class="dial-wrap">
         <svg id="dial" class="dial" role="img" aria-label="Cadran des temps, des phrases et du chorus"></svg>
         <div class="center">
-          <div class="count" id="count">·</div>
+          <div class="count idle" id="count">·</div>
           <div class="where" id="where">Lancez l’écoute</div>
           <div class="where-sub" id="whereSub">&nbsp;</div>
         </div>
@@ -70,6 +70,7 @@
     </div>
     <input type="file" id="file" accept="audio/*" hidden>
     <button class="go" id="go">Écouter</button>
+    <p class="framed-note" id="framedNote" hidden>Dans cette page, le micro est bloqué : testez avec 📁 un de vos morceaux ou ✨ la démo.</p>
     <details class="settings">
       <summary>Réglages</summary>
       <label>Décalage d’affichage <output id="offsetOut">0 ms</output>

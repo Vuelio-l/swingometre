@@ -53,6 +53,7 @@ export class Dial {
     this.gBars = el('g', { class: 'ring-bars' }, svg);
     this.gCount = el('g', { class: 'ring-count' }, svg);
     this.cursor = el('circle', { r: 7, class: 'chorus-cursor', cx: C, cy: C - R_CHORUS }, svg);
+    this.cursor.style.opacity = '0';
 
     this.countSegs = [];
     this.countLabels = [];

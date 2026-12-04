@@ -84,6 +84,13 @@ Le second affiche, toutes les 10 s, ce que le moteur a compris (arguments : BPM,
 10 à 20 s, forme AABA reconnue en 50 à 90 s, blues en ~40 s, y compris en arrivant en cours de
 morceau.
 
+## En lien Claude (test sans installation)
+
+L'appli est aussi publiée en artefact privé sur claude.ai. Le cadre de la page y bloque le
+micro et le partage d'écran : on teste avec **📁 Fichier** (un vrai morceau) ou **✨ Démo**.
+Pour republier après une modification, publier les fichiers servis (`index.html`,
+`manifest.webmanifest`, `sw.js`, `src/`, `icons/`).
+
 ## Sur l'iPhone
 
 Le micro de Safari exige une adresse **https**. Une fois l'appli publiée (GitHub Pages,

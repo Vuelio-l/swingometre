@@ -1,7 +1,7 @@
 // Interface : branche la source audio sur le moteur et rafraîchit le cadran à chaque image.
 
 import { Engine } from './analysis/engine.js';
-import { AudioInput, canCaptureSystemAudio } from './audio/input.js';
+import { AudioInput, canCaptureSystemAudio, isFramed } from './audio/input.js';
 import { Dial } from './ui/dial.js';
 import { renderHistory, renderJournal } from './ui/history.js';
 
@@ -11,7 +11,24 @@ const dial = new Dial($('dial'));
 let engine = null;
 let running = false;
 let wakeLock = null;
-let offsetMs = Number(localStorage.getItem('swingometre.offsetMs') || 0);
+// Le stockage local peut être refusé (page encadrée, navigation privée) : on s'en passe alors.
+const store = {
+  get(k) {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set(k, v) {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      /* tant pis */
+    }
+  },
+};
+let offsetMs = Number(store.get('swingometre.offsetMs') || 0);
 const seen = { bars: -1, struct: '', events: -1, bar: null };
 
 const input = new AudioInput({
@@ -24,18 +41,25 @@ const input = new AudioInput({
 
 // ——— Réglages et sources ———
 if (!canCaptureSystemAudio()) $('systemOption').hidden = true;
+// Dans une page encadrée (lien Claude), le micro et le partage d'écran sont bloqués.
+const framed = isFramed();
+if (framed) {
+  document.querySelector('input[name="source"][value="demo"]').checked = true;
+  $('framedNote').hidden = false;
+}
 $('offset').value = String(offsetMs);
 $('offsetOut').textContent = `${offsetMs} ms`;
 $('offset').addEventListener('input', (e) => {
   offsetMs = Number(e.target.value);
   $('offsetOut').textContent = `${offsetMs} ms`;
-  localStorage.setItem('swingometre.offsetMs', String(offsetMs));
+  store.set('swingometre.offsetMs', String(offsetMs));
 });
 
 const source = () => document.querySelector('input[name="source"]:checked').value;
 
-$('go').addEventListener('click', async () => {
+$('go').addEventListener('click', () => {
   if (running) return stop();
+  input.unlock();
   if (source() === 'file') return $('file').click();
   return start(source());
 });
@@ -70,7 +94,10 @@ function toast(msg) {
   toast.timer = setTimeout(() => (t.hidden = true), 6000);
 }
 
-function explain(err) {
+function explain(err, kind) {
+  if (framed && (kind === 'mic' || kind === 'system')) {
+    return 'Ici, le micro et le son de l’ordi sont bloqués par le cadre de la page : utilisez 📁 Fichier ou ✨ Démo.';
+  }
   if (!window.isSecureContext) return 'Le navigateur bloque le son : ouvrez l’appli en https (ou sur localhost).';
   if (err?.name === 'NotAllowedError') return 'Accès refusé : autorisez le micro (ou le partage d’écran) pour cette page.';
   if (err?.name === 'NotFoundError') return 'Aucun micro trouvé sur cet appareil.';
@@ -104,8 +131,8 @@ async function start(kind, file = null) {
     requestAnimationFrame(loop);
   } catch (err) {
     console.error(err);
-    toast(explain(err));
-    await input.stop();
+    toast(explain(err, kind));
+    input.stop();
     setStatus('idle', 'En pause');
     $('where').textContent = 'Lancez l’écoute';
   } finally {
@@ -115,7 +142,7 @@ async function start(kind, file = null) {
 
 async function stop(reason = null) {
   running = false;
-  await input.stop();
+  input.stop();
   $('go').textContent = 'Écouter';
   $('go').classList.remove('stop');
   document.querySelector('.dock').classList.remove('running');

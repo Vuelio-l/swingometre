@@ -214,6 +214,8 @@ button, input, summary { font: inherit; color: inherit; }
 }
 .go.stop { background: #262b39; color: var(--text); box-shadow: none; }
 .dock.running .sources, .dock.running .settings { display: none; }
+.framed-note { width: 100%; margin: 0; text-align: center; font-size: 13px; color: var(--muted); }
+.dock.running .framed-note { display: none; }
 .settings { font-size: 13px; color: var(--muted); width: 100%; text-align: center; }
 .settings summary { cursor: pointer; display: inline-block; padding: 4px 8px; }
 .settings label { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 6px; }
