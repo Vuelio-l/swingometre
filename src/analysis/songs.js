@@ -6,7 +6,9 @@
 // Les deux s'effondrent pendant un blanc. Au retour de la musique :
 //  - sur la grille d'avant le blanc, l'attaque la plus forte sur le « 1 » : un break ;
 //  - pulsation nette au tempo mais hors de la grille : un nouveau morceau, qu'on réanalyse
-//    en gardant le tempo ;
+//    en gardant le tempo. Sauf si la musique n'a pas cessé pendant le blanc (même volume,
+//    accords tenus : point d'orgue, cadence libre de fin) : c'est le même morceau qui repart
+//    ailleurs, on recale les temps sans annoncer de nouveau morceau ;
 //  - sinon, c'est ambigu (au micro, un passage sans attaques franches ressemble à un blanc).
 //    Pendant 8 mesures, une analyse neuve cherche le « 1 ». Au même endroit, le morceau
 //    continue ; ailleurs, on réécoute en gardant le tempo (nouveau morceau, ou grille qui a
@@ -14,7 +16,7 @@
 // Tant que le doute dure, rien n'est affiché comme sûr.
 
 import { MeterTracker } from './meter.js';
-import { mod } from './music.js';
+import { dot, mod } from './music.js';
 
 const CLEAR = 0.3; // présence d'une pulsation nette au tempo
 const CHECK_BEATS = 32; // durée de la vérification du « 1 »
@@ -26,8 +28,10 @@ export class SongWatch {
 
   reset() {
     this.recent = []; // calage des 4 derniers temps
-    this.songAlign = null; // calage et présence habituels dans ce morceau
+    this.songAlign = null; // calage, présence et volume habituels dans ce morceau
     this.songPres = null;
+    this.songRms = null;
+    this.lastChroma = null; // harmonie du temps précédent
     this.beats = 0;
     this.aligned = false; // la grille a-t-elle déjà bien suivi la musique ?
     this.low = 0; // temps de suite où la musique ne suit plus
@@ -44,14 +48,17 @@ export class SongWatch {
    * b : le temps qui vient d'être validé ({ index, frame }) ; P : période (trames) ;
    * downbeat : phase du « 1 » (mod 4) ou null.
    * Renvoie null, ou ce qu'il faut faire : 'relock' (la grille n'a jamais suivi la musique :
-   * tout réécouter), 'new-song' (nouveau morceau) ou 'resync' (le « 1 » a bougé : nouveau
-   * morceau ou grille qui a glissé d'un temps). Les deux derniers gardent le tempo.
+   * tout réécouter), 'new-song' (nouveau morceau) ou 'resync' (le « 1 » a bougé : grille qui
+   * a glissé d'un temps, reprise après un point d'orgue, ou peut-être nouveau morceau). Les
+   * deux derniers gardent le tempo.
    */
   update(b, align, pres, P, downbeat) {
     this.recent.push(align);
     if (this.recent.length > 4) this.recent.shift();
     const a4 = this.recent.reduce((x, y) => x + y, 0) / this.recent.length;
-    return this.gap ? this._inGap(b, align, a4, pres, downbeat) : this._following(b, a4, pres, P, downbeat);
+    const action = this.gap ? this._inGap(b, align, a4, pres, downbeat) : this._following(b, a4, pres, P, downbeat);
+    this.lastChroma = b.chroma;
+    return action;
   }
 
   _following(b, a4, pres, P, downbeat) {
@@ -59,6 +66,7 @@ export class SongWatch {
     if (this.songAlign === null) {
       this.songAlign = a4;
       this.songPres = pres;
+      this.songRms = b.rms;
     }
     // Grille jamais calée sur la musique (souvent un tempo doublé dans le brouhaha). Une
     // grille qui a bien suivi la musique ne se remet pas en cause dans un passage confus.
@@ -68,13 +76,14 @@ export class SongWatch {
     this.low = lost ? this.low + 1 : 0;
     // Un blanc ne se cherche que si la grille suivait bien la musique.
     if (this.low >= 4 && this.beats >= 32 && this.songAlign >= 1.25) {
-      this.gap = { frame: b.frame, index: b.index, P, back: 0, off: 0, recent: [] };
+      this.gap = { frame: b.frame, index: b.index, P, back: 0, off: 0, recent: [], quiet: 0, held: 0 };
       this.check = null;
       return null;
     }
     if (this.low === 0) {
       this.songAlign += (a4 - this.songAlign) / 24;
       this.songPres += (pres - this.songPres) / 24;
+      this.songRms += (b.rms - this.songRms) / 24;
     }
     if (this.check && ++this.check.n >= CHECK_BEATS) {
       const { phase, confidence } = this.check.meter.estimate();
@@ -95,7 +104,14 @@ export class SongWatch {
     const onGrid = a4 >= strong;
     G.back = onGrid ? G.back + 1 : 0;
     G.off = pres >= Math.max(CLEAR, 0.6 * this.songPres) && !onGrid ? G.off + 1 : 0;
-    if (G.off >= 4) return 'new-song';
+    // Sans pulsation nette, la musique a-t-elle continué ? Même volume et accord qui tient
+    // d'un temps à l'autre : point d'orgue. Entre deux morceaux, c'est le silence, ou le
+    // brouhaha de la salle dont l'« harmonie » change à chaque temps.
+    if (pres < CLEAR) {
+      G.quiet++;
+      if (b.rms >= 0.4 * this.songRms && b.chroma && this.lastChroma && dot(b.chroma, this.lastChroma) >= 0.5) G.held++;
+    }
+    if (G.off >= 4) return G.quiet >= 3 && G.held >= 0.75 * G.quiet ? 'resync' : 'new-song';
     if (G.back < 2) return null;
     // La musique suit de nouveau la grille. Là où elle reprend : l'attaque la plus forte
     // du retour (après un break, l'orchestre revient sur le 1).

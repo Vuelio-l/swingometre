@@ -85,8 +85,11 @@ Il ne s'applique qu'à la source 🎤 Micro (le fichier, la démo et le son de l
 7. **Changement de morceau** (`songs.js`) : un silence, ou une musique qui ne suit plus la
    grille des temps. Tant que dure ce doute, rien n'est doré. Au retour : sur la grille et
    sur le « 1 », c'était un break ; une pulsation nette hors de la grille, c'est un nouveau
-   morceau ; sinon (au micro, un passage sans attaques nettes ressemble à un blanc), une
-   analyse neuve cherche le « 1 » pendant 8 mesures et l'appli ne réécoute que s'il a bougé.
+   morceau, sauf si la musique n'a pas cessé entre-temps (même volume, accords tenus : un
+   point d'orgue) : le même morceau repart ailleurs, et l'appli recale les temps sans
+   annoncer de nouveau morceau ; sinon (au micro, un passage sans attaques nettes ressemble
+   à un blanc), une analyse neuve cherche le « 1 » pendant 8 mesures et l'appli ne réécoute
+   que s'il a bougé.
 
 `engine.js` relie ces pièces et répond à « où en est-on à l'instant t ? ». Tout le moteur
 (`src/analysis/`) est indépendant du navigateur : il se teste hors ligne.
@@ -249,7 +252,9 @@ le micro s'ouvre.
   différents) : le tempo est juste 99 % du temps après 30 s. Au début, il peut se tromper
   jusqu'à 17 s (l'intro de *Benny's Bugle* est un riff à « 3 contre 4 »). Un passage sans
   attaques nettes rend l'appli grise. Elle vérifie alors le « 1 ». Si la grille a glissé d'un
-  temps, elle réécoute en gardant le tempo (« Temps décalés : nouvelle écoute »). La forme y
+  temps, elle réécoute en gardant le tempo (« Temps décalés : nouvelle écoute »). Après un
+  long passage confus, elle annonce encore parfois à tort un « Nouveau morceau » (2 écoutes
+  sur 48, en son propre et dans trois salles) ; elle réécoute alors de la même façon. La forme y
   reste moins sûre que sur le synthétique. Sur *Solid As A Rock*, l'écoute au micro place
   souvent le « 1 » sur le 3 de l'écoute propre, sans qu'on sache encore laquelle a raison.
 - Formes reconnues : sections de 8 mesures (AABA, ABAC, 16 mesures) et blues de 12. Les
