@@ -17,6 +17,8 @@ export class FormTracker {
   reset() {
     this.result = null; // dernière analyse
     this.stable = null; // { key, count } : depuis combien de mesures elle n'a pas bougé
+    this.held = 0; // mesures où une forme sûre a été gardée contre une réponse douteuse
+    this.trustedBars = 0; // depuis combien de mesures cette forme sûre est trouvée
     this.bars = []; // infos par mesure pour l'historique
     this.loggedForm = null;
     this.loggedChorus = null;
@@ -35,6 +37,18 @@ export class FormTracker {
     if (res.parity !== null) res.parity = mod(res.parity + start, 2);
     if (res.blockLabels) res.blockLabels.start += start;
 
+    // Une forme sûre (AABA, blues…) trouvée 4 mesures de suite ne cède pas la place à une
+    // réponse douteuse (ABCD, AAAA : harmonie mal entendue) avant 16 mesures : une phrase
+    // brouillée ne change pas le morceau.
+    const held = this.result;
+    const trusted = res.status === 'form' && !!res.trusted;
+    if (!trusted && held?.trusted && this.trustedBars >= 4 && this.held < 16) {
+      this.held++;
+      this._annotate(all, this.view(overrides));
+      return;
+    }
+    this.held = 0;
+    this.trustedBars = trusted ? (held?.trusted && held.form === res.form ? this.trustedBars + 1 : 1) : 0;
     // Une réponse qui ne bouge plus d'une mesure à l'autre gagne en confiance.
     const key = `${res.status}|${res.form}|${res.offset}|${res.phraseOffset}`;
     if (this.stable?.key === key) this.stable.count++;
@@ -43,7 +57,6 @@ export class FormTracker {
     // Seule une forme courante (AABA, ABAC, blues…) garantit le début des phrases, donc le
     // 1 contre le 5 du 8. Sinon (AAAA, ABCD… : harmonie mal entendue, souvent à cause du
     // bruit), le compte reste affiché sans être doré : il se trompait dans 5 à 10 % des cas.
-    const trusted = res.status === 'form' && !!res.trusted;
     const c = res.confidence;
     if (res.phraseOffset !== null) {
       // Une forme qui vient d'apparaître doit tenir quelques mesures.

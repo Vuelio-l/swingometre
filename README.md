@@ -67,7 +67,10 @@ Il ne s'applique qu'à la source 🎤 Micro (le fichier, la démo et le son de l
 1. **Descripteurs** (`src/analysis/features.js`) : FFT, flux spectral (les attaques, dans
    toutes les bandes et dans les aigus seuls), chroma (les 12 notes) pour l'harmonie.
 2. **Tempo** (`tempo.js`) : autocorrélation de la courbe d'attaques, avec un garde-fou contre
-   l'erreur d'octave (en swing, les croches ternaires ne tombent pas à mi-temps).
+   l'erreur d'octave (en swing, les croches ternaires ne tombent pas à mi-temps). Un autre
+   tempo ne remplace le tempo verrouillé que s'il s'impose plusieurs secondes et que sa
+   pulsation est plus nette dans les attaques ; en début de morceau, un tempo bien plus net
+   s'impose en 1,5 s.
 3. **Temps** (`beats.js`) : boucle à verrouillage de phase qui prédit le temps suivant et se
    recale sur les attaques entendues ; l'affichage est donc à l'heure, pas en retard.
 4. **Le « 1 »** (`meter.js`) : charleston sur 2 et 4, netteté des accords quand on découpe en
@@ -77,9 +80,13 @@ Il ne s'applique qu'à la source 🎤 Micro (le fichier, la démo et le son de l
    répétition donne la longueur du chorus (32 mesures, 16, ou blues de 12), et l'étiquetage
    donne AABA, ABAC… Les accents de batterie (crash en début de section) aident aussi.
 6. **Suivi de la forme** (`form.js`) : l'analyse est refaite à chaque mesure ; une réponse
-   doit tenir plusieurs mesures avant d'être dorée.
+   doit tenir plusieurs mesures avant d'être dorée, et une forme sûre (AABA, blues…) ne
+   cède pas tout de suite devant une réponse douteuse (ABCD, AAAA).
 7. **Changement de morceau** (`songs.js`) : un silence, ou une musique qui ne suit plus la
-   grille des temps et ne revient pas sur le « 1 » (sinon, c'était un break).
+   grille des temps. Tant que dure ce doute, rien n'est doré. Au retour : sur la grille et
+   sur le « 1 », c'était un break ; une pulsation nette hors de la grille, c'est un nouveau
+   morceau ; sinon (au micro, un passage sans attaques nettes ressemble à un blanc), une
+   analyse neuve cherche le « 1 » pendant 8 mesures et l'appli ne réécoute que s'il a bougé.
 
 `engine.js` relie ces pièces et répond à « où en est-on à l'instant t ? ». Tout le moteur
 (`src/analysis/`) est indépendant du navigateur : il se teste hors ligne.
@@ -125,10 +132,11 @@ bun test
 bun run bench
 ```
 
-78 écoutes en 8 groupes, avec des taux de réussite plutôt qu'un seul cas qui passe :
+84 écoutes en 9 groupes, avec des taux de réussite plutôt qu'un seul cas qui passe :
 4 grilles (AABA, ABAC, rhythm changes, blues) à 3 tempos et 2 graines, 48 kHz, variantes
 (intro et tag, breaks, balais, sans batterie, two-beat, tempo qui accélère, autre tonalité,
-arrivée en cours de route, swing léger), 3 salles bruyantes de 8 écoutes chacune, playlists et
+arrivée en cours de route, swing léger), 3 salles bruyantes de 8 écoutes chacune, des breaks
+dans ces salles (l'orchestre s'arrête deux mesures, le soliste continue), playlists et
 pauses. Le résultat est comparé à la référence `tools/bench-baseline.json` ; le banc sort en
 erreur si un groupe recule. `bun run bench:save` enregistre une nouvelle référence,
 `--only "salle bal"` lance un seul groupe, `--detail` montre chaque écoute.
@@ -141,14 +149,15 @@ l'appli cherche encore) :
 | grilles | 100 % | 84 % | 42 % | 0 % | 18 s | 100 % | 89 % |
 | 48 kHz | 100 % | 84 % | 53 % | 0 % | 32 s | 100 % | 100 % |
 | variantes | 100 % | 80 % | 50 % | 1 % | 13 s | 100 % | 94 % |
-| salle calme | 100 % | 83 % | 46 % | 0 % | 34 s | 100 % | 87 % |
+| salle calme | 100 % | 82 % | 46 % | 0 % | 34 s | 100 % | 87 % |
 | salle de bal | 100 % | 78 % | 35 % | 0 % | 34 s | 100 % | 76 % |
-| salle bondée | 100 % | 75 % | 16 % | 1 % | 44 s | 63 % | 49 % |
-| playlists | 100 % | 80 % | 32 % | 2 % | 121 s | 100 % | 73 % |
-| pause de 4 s | 100 % | 61 % | 3 % | 0 % | 95 s | 50 % | 95 % |
+| salle bondée | 100 % | 75 % | 20 % | 1 % | 44 s | 75 % | 57 % |
+| breaks en salle | 100 % | 84 % | 32 % | 1 % | 28 s | 100 % | 86 % |
+| playlists | 100 % | 80 % | 32 % | 1 % | 121 s | 100 % | 73 % |
+| pause de 4 s | 100 % | 61 % | 3 % | 0 % | 95 s | 100 % | 95 % |
 
 *Doré mais faux* est le chiffre qui compte le plus pour un danseur : quand le compte est doré,
-il est juste dans 98 à 100 % des cas. *Juste dès* : médiane du moment où le compte devient
+il est juste dans 99 à 100 % des cas. *Juste dès* : médiane du moment où le compte devient
 juste et le reste. Dans les playlists, le nouveau morceau est repéré dans 83 % des cas, y
 compris sans blanc entre les deux.
 
@@ -172,9 +181,9 @@ par salle, sans → avec filtre (le tempo est juste partout) :
 
 | Salle | Compte juste | Doré mais faux | Forme reconnue |
 |---|---|---|---|
-| calme (conversations 12 dB sous la musique) | 68 % → 83 % | 2 % → 0 % | 88 % → 100 % |
-| bal (4 dB sous la musique) | 60 % → 78 % | 3 % → 0 % | 50 % → 100 % |
-| bondée (aussi fort que la musique) | 50 % → 75 % | 22 % → 1 % | 25 % → 63 % |
+| calme (conversations 12 dB sous la musique) | 68 % → 82 % | 7 % → 0 % | 88 % → 100 % |
+| bal (4 dB sous la musique) | 59 % → 78 % | 3 % → 0 % | 50 % → 100 % |
+| bondée (aussi fort que la musique) | 46 % → 75 % | 22 % → 1 % | 25 % → 75 % |
 
 ### Vrai son : enregistrer puis rejouer
 
@@ -236,11 +245,13 @@ le micro s'ouvre.
   le compte revient vite, la place dans le chorus plus lentement.
 - **Salle bondée** : le tempo et les temps tiennent ; la forme et le « 1 » du 8 deviennent
   fragiles, et l'appli reste alors grise plutôt que de se tromper en doré.
-- **Vrais morceaux au micro** (deux morceaux testés, dans une salle simulée) : le tempo peut
-  être faux pendant les 10 à 20 premières secondes (un riff à « 3 contre 4 » trompe
-  l'estimation), puis il tient ; un passage sans attaques nettes peut faire perdre les temps
-  quelques secondes (« Temps mal calés : nouvelle écoute »). La forme y reste moins sûre que
-  sur le synthétique.
+- **Vrais morceaux au micro** (deux morceaux testés, dans une salle simulée avec 8 bruits
+  différents) : le tempo est juste 99 % du temps après 30 s. Au début, il peut se tromper
+  jusqu'à 17 s (l'intro de *Benny's Bugle* est un riff à « 3 contre 4 »). Un passage sans
+  attaques nettes rend l'appli grise. Elle vérifie alors le « 1 ». Si la grille a glissé d'un
+  temps, elle réécoute en gardant le tempo (« Temps décalés : nouvelle écoute »). La forme y
+  reste moins sûre que sur le synthétique. Sur *Solid As A Rock*, l'écoute au micro place
+  souvent le « 1 » sur le 3 de l'écoute propre, sans qu'on sache encore laquelle a raison.
 - Formes reconnues : sections de 8 mesures (AABA, ABAC, 16 mesures) et blues de 12. Les
   chorus raccourcis et les formes irrégulières peuvent dérouter l'analyse ; d'où les boutons
   de correction.

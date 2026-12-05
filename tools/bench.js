@@ -58,6 +58,14 @@ export const GROUPS = {
         ),
     ]),
   ),
+  // L'orchestre s'arrête deux mesures, le soliste continue : le morceau ne change pas.
+  'breaks en salle': () =>
+    Object.entries(ROOMS).flatMap(([room, r]) =>
+      [['aaba', 160], ['blues', 150]].map(([tune, bpm]) => ({
+        name: `${room} ${tune} ${bpm}`,
+        opts: { tune, bpm, choruses: CH[tune], seed: 4, breaks: true, room: r, denoise: true },
+      })),
+    ),
   playlist: () =>
     [null, ROOMS.bal].flatMap((room) =>
       [[150, 0.4], [152, 2], [180, 1]].map(([bpmB, gap]) => ({

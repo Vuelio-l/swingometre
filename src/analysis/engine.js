@@ -203,8 +203,19 @@ export class Engine {
         c.n++;
         c.period = 0.8 * c.period + 0.2 * period;
       } else this.tempoCand = { period, n: 1 };
-      if (this.tempoCand.n < (related ? 16 : 8)) return;
-      this._resetSong({ keepTempo: true, since: related ? 8 : 4 });
+      // Les attaques départagent les deux tempos : sur les 8 dernières secondes, lequel a la
+      // pulsation la plus nette ? Au micro, un passage confus fait proposer un tempo voisin
+      // moins net : on le refuse. En début de morceau, un tempo bien plus net s'impose en
+      // 1,5 s (le premier verrouillé était souvent faux). Double et moitié ne se comparent
+      // pas ainsi : la grille deux fois plus lente ne garde que les temps les plus forts.
+      const octave = Math.abs(ratio / 2 - 1) < 0.08 || Math.abs(ratio / 0.5 - 1) < 0.08;
+      const gNew = octave ? 0 : this._gridStrength(this.tempoCand.period);
+      const gOld = octave ? 0 : this._gridStrength(this.lockedPeriod);
+      const young = this.cur - this.songStart < 20 * this.fr;
+      const fast = !octave && young && gNew > 1.1 * gOld;
+      if (this.tempoCand.n < (fast ? 3 : related ? 16 : 8) || gNew < gOld) return;
+      // On réécoute depuis le moment où le nouveau tempo s'est imposé.
+      this._resetSong({ keepTempo: true, since: related && !fast ? 8 : 4 });
       this._log(related ? `Tempo corrigé : ${Math.round((60 * this.fr) / period)} BPM` : 'Changement de tempo : nouvelle analyse', 'song');
     } else this.tempoCand = null;
     // Période suivie : celle mesurée sur les temps eux-mêmes quand l'estimation la confirme.
@@ -219,6 +230,30 @@ export class Engine {
       this.flags.tempo = true;
       this._log(`Tempo : ${Math.round(this.bpm)} BPM`, 'tempo');
     }
+  }
+
+  /**
+   * Netteté de la pulsation de période P (trames) : force moyenne des attaques sur la meilleure
+   * grille de cette période pendant les 8 dernières secondes (1 = pas mieux qu'ailleurs).
+   */
+  _gridStrength(P) {
+    const env = this._window(this.envS, Math.round(8 * this.fr), this.cur - 2);
+    let mean = 0;
+    for (const v of env) mean += v;
+    mean /= env.length;
+    if (!(mean > 0) || env.length < 2 * P) return 0;
+    let best = 0;
+    for (let ph = 0; ph < P; ph++) {
+      let s = 0;
+      let n = 0;
+      for (let f = ph; f < env.length - 1; f += P) {
+        const i = Math.floor(f);
+        s += env[i] + (env[i + 1] - env[i]) * (f - i);
+        n++;
+      }
+      best = Math.max(best, s / n);
+    }
+    return best / mean;
   }
 
   /** Période affinée par régression sur les 32 derniers temps, si elle confirme l'estimation. */
@@ -264,8 +299,12 @@ export class Engine {
       // Netteté de l'accord sur les 4 temps qui finissent au temps prev.
       const bar = new Float32Array(12);
       for (let k = i - 2; k <= i + 1; k++) for (let q = 0; q < 12; q++) bar[q] += B[k].raw[q];
-      this.meter.addBarFit(i - 2, chordFit(bar));
-      this.meter.add(i, { hc, hi: B[i].hi });
+      const fit = chordFit(bar);
+      // Le « 1 » cherché à neuf après un retour douteux (songs.js) reçoit les mêmes indices.
+      for (const m of [this.meter, this.songWatch.check?.meter]) {
+        m?.addBarFit(i - 2, fit);
+        m?.add(i, { hc, hi: B[i].hi });
+      }
       this.meterState = this.meter.estimate();
       if (!this.flags.one && this.meterState.confidence > 0.6) {
         this.flags.one = true;
@@ -339,13 +378,13 @@ export class Engine {
       n++;
     }
     const align = n && mean > 0 ? this.envS[mod(f0, this.cap)] / (mean / n) : 1;
-    const action = this.songWatch.update(b, align, this._presence(P), this.lockedPeriod ?? P, this.downbeatPhase);
+    const action = this.songWatch.update(b, align, this._presence(P), P, this.downbeatPhase);
     if (action === 'relock') {
       this._resetSong({ since: 8 });
       this._log('Temps mal calés : nouvelle écoute', 'relock');
-    } else if (action === 'new-song') {
+    } else if (action) {
       this._resetSong({ keepTempo: true, since: 2 });
-      this._log('Nouveau morceau', 'song');
+      this._log(action === 'new-song' ? 'Nouveau morceau' : 'Temps décalés : nouvelle écoute', 'song');
     }
   }
 
@@ -423,6 +462,8 @@ export class Engine {
       phrase: s?.confidence?.phrase ?? 0,
       form: s?.status === 'form' ? s.confidence.form : 0,
     };
+    // Doute en cours (songs.js : blanc, ou « 1 » en vérification) : rien n'est sûr.
+    if (this.songWatch.doubt && !this.manual) for (const k of ['one', 'eight', 'phrase', 'form']) conf[k] = Math.min(conf[k], 0.45);
     const pos = { beat: k, frac: bf - k, bpm: this.bpm, count: null, beatInBar: null, bar: null, conf };
     if (e !== null) pos.count = mod(k - e, 8) + 1;
     if (d !== null) {
